@@ -30,7 +30,7 @@ void main() {
       expect(release, isNotNull);
       expect(release!.sha, 'c' * 40);
       expect(release.digest, 'd' * 12);
-      expect(release.unit, '');
+      expect(release.unit, isNull);
     });
 
     test('null for a value not shaped sha-digest', () {
