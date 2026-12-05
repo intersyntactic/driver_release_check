@@ -3,7 +3,9 @@
 - `TakeBody` (with `TakeNonce`) and `DriverReleaseExpectedBody`, the
   bodies of the logbook's `take` and `driver-release-expected` entries.
   Each encodes to exactly two lines and parses back only from exactly
-  those two lines; `driver-release-expected` never writes a unit. They
+  those two lines. A `DriverReleaseExpectedBody` drops its release's unit
+  when built (via the new `DriverRelease.withoutUnit`), so a body always
+  equals what it parses back as. They
   live here rather than in `is_logbook_format`, which as a leaf can't
   depend on this package or on `is_unix_socket_user_check`.
 - New dependencies: `is_logbook_format` (`DriverPoolName`) and

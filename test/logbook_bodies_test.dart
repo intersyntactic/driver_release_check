@@ -50,8 +50,13 @@ void main() {
         'intersyntactic-web-request-driver.service',
       )!;
       expect(observed.unit, isNotNull);
-      final body = DriverReleaseExpectedBody(pool, observed).encode();
-      expect(utf8.decode(body), 'pool web-request\nrelease $id\n');
+      final body = DriverReleaseExpectedBody(pool, observed);
+      expect(body.release.unit, isNull);
+      expect(utf8.decode(body.encode()), 'pool web-request\nrelease $id\n');
+      expect(
+        DriverReleaseExpectedBody.parse(body.encode())!.release,
+        body.release,
+      );
     });
 
     test('refuses extra lines, a bad release and a bad pool', () {
@@ -61,6 +66,9 @@ void main() {
         'pool a b\nrelease $id\n',
         'release $id\npool web-request\n',
         'pool web-request\nrelease $id',
+        'zzzzzweb-request\nrelease $id\n',
+        'pool web-request\nzzzzzzzz$id\n',
+        'pool wéb-request\nrelease $id\n',
       ]) {
         expect(
           DriverReleaseExpectedBody.parse(bytes(bad)),
@@ -91,6 +99,9 @@ void main() {
         'user 1001\nnonce ${nonce.hex}',
         'nonce ${nonce.hex}\nuser 1001\n',
         'user 1001\r\nnonce ${nonce.hex}\n',
+        'xxxxx1001\nnonce ${nonce.hex}\n',
+        'user 1001\nxxxxxx${nonce.hex}\n',
+        'user 1001\nnonce ${nonce.hex}é\n',
       ]) {
         expect(TakeBody.parse(bytes(bad)), isNull, reason: bad);
       }

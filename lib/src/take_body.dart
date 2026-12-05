@@ -9,38 +9,34 @@ import 'body_lines.dart';
 /// Sixteen random bytes a driver's process mints once at start and names
 /// in each take, so the logbook tells one process's takes from another's.
 final class TakeNonce {
-  TakeNonce._(Uint8List bytes) : _bytes = Uint8List.fromList(bytes);
+  const TakeNonce._(this.hex);
 
   static const length = 16;
 
-  final Uint8List _bytes;
+  /// The nonce as [length] bytes in lowercase hex, the form it is written
+  /// and compared in.
+  final String hex;
 
-  static final _hex = RegExp(r'^[0-9a-f]{32}$');
+  static final _hex = RegExp('^[0-9a-f]{${length * 2}}\$');
 
   /// A fresh nonce from [random], a secure one unless given.
   factory TakeNonce.generate([Random? random]) {
     final source = random ?? Random.secure();
     return TakeNonce._(
-      Uint8List.fromList(List.generate(length, (_) => source.nextInt(256))),
+      List.generate(
+        length,
+        (_) => source.nextInt(256).toRadixString(16).padLeft(2, '0'),
+      ).join(),
     );
   }
 
   /// [s] as a nonce: [length] bytes in lowercase hex. Null otherwise.
-  static TakeNonce? parse(String s) {
-    if (!_hex.hasMatch(s)) return null;
-    return TakeNonce._(
-      Uint8List.fromList([
-        for (var i = 0; i < s.length; i += 2)
-          int.parse(s.substring(i, i + 2), radix: 16),
-      ]),
-    );
-  }
+  static TakeNonce? parse(String s) => _hex.hasMatch(s) ? TakeNonce._(s) : null;
 
-  /// A copy of the nonce's bytes.
-  Uint8List get bytes => Uint8List.fromList(_bytes);
-
-  String get hex =>
-      _bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+  Uint8List get bytes => Uint8List.fromList([
+    for (var i = 0; i < hex.length; i += 2)
+      int.parse(hex.substring(i, i + 2), radix: 16),
+  ]);
 
   @override
   bool operator ==(Object other) => other is TakeNonce && other.hex == hex;

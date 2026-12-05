@@ -138,6 +138,10 @@ final class DriverRelease {
   bool matches(DriverRelease other) =>
       sha == other.sha && digest == other.digest;
 
+  /// This release with no [unit]: what [parseExpected] would read back.
+  DriverRelease get withoutUnit =>
+      unit == null ? this : DriverRelease._(sha, digest, null);
+
   /// Equal when sha, digest and [unit] all are; [matches] is the comparison
   /// that ignores [unit].
   @override

@@ -1,5 +1,6 @@
 /// Which release a connected driver is actually running, read from the
-/// kernel rather than trusted from the driver's own say-so.
+/// kernel rather than trusted from the driver's own say-so; and the bodies
+/// of the logbook's `take` and `driver-release-expected` entries.
 library;
 
 export 'src/driver_release.dart';

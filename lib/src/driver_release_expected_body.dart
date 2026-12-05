@@ -9,11 +9,14 @@ import 'driver_release.dart';
 /// The body of the logbook's `driver-release-expected` entry:
 /// `pool <name>` and `release <sha>-<digest>`, and nothing else.
 final class DriverReleaseExpectedBody {
-  const DriverReleaseExpectedBody(this.pool, this.release);
+  /// Drops [release]'s unit, which the wire can't carry, so a body always
+  /// equals what it parses back as.
+  DriverReleaseExpectedBody(this.pool, DriverRelease release)
+    : release = release.withoutUnit;
 
   final DriverPoolName pool;
 
-  /// The release the pool's drivers must run; its unit is never written.
+  /// The release the pool's drivers must run; never has a unit.
   final DriverRelease release;
 
   static const _pool = 'pool ';
@@ -39,8 +42,6 @@ final class DriverReleaseExpectedBody {
     };
   }
 
-  /// Writes `sha-digest` itself rather than [DriverRelease.toString],
-  /// which puts the unit in front when there is one.
   Uint8List encode() => ascii.encode(
     '$_pool${pool.name}\n'
     '$_release${release.sha.value}-${release.digest.value}\n',
