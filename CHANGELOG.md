@@ -1,3 +1,8 @@
+## 0.3.2
+
+- `is_logbook_format` moves to `^0.3.0`. Only `DriverPoolName` is used
+  from it, and it is unchanged in 0.3.0.
+
 ## 0.3.1
 
 - `TakeBody` (with `TakeNonce`) and `DriverReleaseExpectedBody`, the
