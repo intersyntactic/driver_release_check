@@ -138,6 +138,18 @@ final class DriverRelease {
   bool matches(DriverRelease other) =>
       sha == other.sha && digest == other.digest;
 
+  /// Equal when sha, digest and [unit] all are; [matches] is the comparison
+  /// that ignores [unit].
+  @override
+  bool operator ==(Object other) =>
+      other is DriverRelease &&
+      other.sha == sha &&
+      other.digest == digest &&
+      other.unit == unit;
+
+  @override
+  int get hashCode => Object.hash(sha, digest, unit);
+
   @override
   String toString() => switch (unit) {
     null => '$sha-$digest',

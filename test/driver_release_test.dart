@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:ffi' show Abi;
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:is_driver_release_check/is_driver_release_check.dart';
 import 'package:is_driver_release_check/src/peer_state.dart'
@@ -67,6 +68,29 @@ void main() {
 
     test('null for a value not shaped sha-digest', () {
       expect(DriverRelease.parseExpected('not-a-release'), isNull);
+    });
+  });
+
+  group('DriverRelease ==', () {
+    final cgroup =
+        '0::/system.slice/system-release_${'a' * 40}_${'b' * 12}'
+        '.slice/intersyntactic-file-driver.service\n';
+
+    test('two parses of the same text are equal, with equal hashes', () {
+      final one = DriverRelease.parse(cgroup)!;
+      final two = DriverRelease.parse(cgroup)!;
+      expect(one, two);
+      expect(one.hashCode, two.hashCode);
+      expect({one, two}, hasLength(1));
+    });
+
+    test('compares unit, unlike matches', () {
+      final withUnit = DriverRelease.parse(cgroup)!;
+      final withoutUnit = DriverRelease.parseExpected(
+        '${'a' * 40}-${'b' * 12}',
+      )!;
+      expect(withUnit.matches(withoutUnit), isTrue);
+      expect(withUnit, isNot(withoutUnit));
     });
   });
 
@@ -308,5 +332,33 @@ void main() {
       pidfd.close(); // idempotent: must not throw
       expect(pidfd.state, throwsStateError);
     });
+
+    test(
+      'a SendPort refuses a Pidfd, so no other isolate can own its fd',
+      () async {
+        if (_skipOffLinux()) return;
+        final directory = await Directory.systemTemp.createTemp(
+          'driver_release_test',
+        );
+        addTearDown(() => directory.delete(recursive: true));
+        final address = InternetAddress(
+          '${directory.path}/socket',
+          type: InternetAddressType.unix,
+        );
+        final server = await ServerSocket.bind(address, 0);
+        final client = await Socket.connect(address, 0);
+        final port = ReceivePort();
+        addTearDown(() async {
+          port.close();
+          client.destroy();
+          await server.close();
+        });
+        final opened = Pidfd.ofSocket(client);
+        if (opened is! PeerPidfdOpened) fail('ofSocket gave $opened');
+        final pidfd = opened.pidfd;
+        addTearDown(pidfd.close);
+        expect(() => port.sendPort.send(pidfd), throwsArgumentError);
+      },
+    );
   });
 }

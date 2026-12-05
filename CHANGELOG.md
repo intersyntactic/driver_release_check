@@ -7,7 +7,8 @@ primitives found six real defects, all fixed here:
   one fd. `close()` is idempotent; every other method throws
   [StateError] once closed; a `Finalizer` closes it as a safety net if
   never closed explicitly. Fixes reuse-after-close and the silent
-  double-close `closePidfd` had.
+  double-close `closePidfd` had. `Pidfd` is `Finalizable`, so a
+  `SendPort` refuses it and no second isolate can own the same fd.
 - Breaking: liveness comes from `poll`'s own `POLLIN` on the pidfd, not
   from `/proc/self/fdinfo`'s `Pid:` line alone — that line still names
   the real pid for a zombie (exited, not yet reaped), so reading it
@@ -31,15 +32,17 @@ primitives found six real defects, all fixed here:
 - Breaking: `driverReleaseOf` is synchronous and returns a sealed
   `DriverReleaseRead`: `ReleaseRead(release)`, `Unsupported` (off Linux,
   an architecture `Pidfd.isSupported` hasn't verified `SO_PEERPIDFD`'s
-  value against, or a kernel without it), `PeerGone`, `PeerUnobservable`
-  (the peer's state or cgroup couldn't be read), or `NotAReleaseSlice`.
+  value against, or a kernel without it), `PeerGone` (only what an opened
+  pidfd observed), `PeerUnobservable` (the pidfd couldn't be opened, or
+  the peer's state or cgroup couldn't be read), or `NotAReleaseSlice`.
   Not a single null merging "couldn't check" with "checked and failed".
   A caller refuses on every case but `ReleaseRead`. The pidfd is
   re-checked before the cgroup read is classified, so a peer whose pid
   was recycled comes out `PeerGone`, never `NotAReleaseSlice`.
 - Breaking: `sha`, `digest` and `unit` are typed (`CommitSha`,
   `ConfigDigest`, `UnitName`), not plain `String`s that could be passed
-  for each other.
+  for each other. `DriverRelease` has value `==` and `hashCode` over all
+  three; `matches` remains the comparison that ignores `unit`.
 - `Pidfd.isSupported` refuses on an architecture `SO_PEERPIDFD`'s
   hardcoded value (77) hasn't been checked against, rather than
   silently trusting it everywhere Linux runs.

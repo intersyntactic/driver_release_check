@@ -72,8 +72,9 @@ final class PeerPidfdUnreadable extends PeerPidfd {
 /// descriptor; [close] is idempotent, and [state] throws [StateError] once
 /// closed. A [Pidfd] never closed explicitly is closed by its own
 /// [Finalizer] when garbage collected, a safety net rather than a
-/// substitute for calling [close].
-final class Pidfd {
+/// substitute for calling [close]. [ffi.Finalizable], so `SendPort.send`
+/// refuses it: a copy in another isolate would own the same fd number.
+final class Pidfd implements ffi.Finalizable {
   Pidfd._(int fd) : _fd = fd {
     _finalizer.attach(this, fd, detach: this);
   }

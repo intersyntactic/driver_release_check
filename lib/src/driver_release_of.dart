@@ -23,17 +23,17 @@ final class Unsupported extends DriverReleaseRead {
   const Unsupported();
 }
 
-/// Checked, and the peer is gone: its pidfd couldn't be opened, it had
-/// exited or been reaped, or it exited between the cgroup read and the
-/// re-check that follows it (when its pid may already name something
-/// else).
+/// Checked, and the peer's opened pidfd says it is gone: it had exited or
+/// been reaped, or it exited between the cgroup read and the re-check that
+/// follows it (when its pid may already name something else).
 final class PeerGone extends DriverReleaseRead {
   const PeerGone();
 }
 
-/// Checked, but the kernel's answer couldn't be read: the pidfd's state
-/// was [Unobservable], or the peer was still running but its cgroup file
-/// couldn't be read. Not evidence the peer is gone.
+/// Checked, but the kernel's answer couldn't be read: the peer's pidfd
+/// couldn't be opened (the fd table full, no peer credentials, and so on),
+/// its state was [Unobservable], or it was still running but its cgroup
+/// file couldn't be read. Not evidence the peer is gone.
 final class PeerUnobservable extends DriverReleaseRead {
   const PeerUnobservable();
 }
@@ -54,7 +54,7 @@ DriverReleaseRead driverReleaseOf(Socket socket) {
     case PeerPidfdUnsupported():
       return const Unsupported();
     case PeerPidfdUnreadable():
-      return const PeerGone();
+      return const PeerUnobservable();
     case PeerPidfdOpened(pidfd: final opened):
       pidfd = opened;
   }
