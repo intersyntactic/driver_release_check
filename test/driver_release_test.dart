@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:is_driver_release_check/is_driver_release_check.dart';
@@ -129,5 +130,53 @@ void main() {
       expect(await pidfdStillNames(pidfd, pid!), isTrue);
       closePidfd(pidfd);
     });
+  });
+
+  group('pidfd lifecycle, against a real child process (Linux only)', () {
+    test(
+      'still-names while the child is alive, not once it has been killed '
+      'and reaped',
+      () async {
+        if (!Platform.isLinux) {
+          markTestSkipped('pidfd is Linux-only; see driverReleaseOf');
+          return;
+        }
+        final directory = await Directory.systemTemp.createTemp(
+          'driver_release_test',
+        );
+        addTearDown(() => directory.delete(recursive: true));
+        final address = InternetAddress(
+          '${directory.path}/socket',
+          type: InternetAddressType.unix,
+        );
+        final server = await ServerSocket.bind(address, 0);
+        addTearDown(() => server.close());
+
+        final child = await Process.start('dart', [
+          'run',
+          'test/_pidfd_child.dart',
+          address.address,
+        ]);
+        final childLines = child.stdout
+            .transform(const SystemEncoding().decoder)
+            .transform(const LineSplitter());
+        final childPid = int.parse(await childLines.first);
+
+        final peer = await server.first;
+        addTearDown(() => peer.destroy());
+        final pidfd = pidfdOfSocket(peer);
+        expect(pidfd, isNotNull);
+
+        final pid = await pidOfPidfd(pidfd!);
+        expect(pid, childPid);
+        expect(await pidfdStillNames(pidfd, pid!), isTrue);
+
+        child.kill();
+        await child.exitCode; // waits for the kernel to reap it
+
+        expect(await pidfdStillNames(pidfd, pid), isFalse);
+        closePidfd(pidfd);
+      },
+    );
   });
 }
