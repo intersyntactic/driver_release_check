@@ -1,29 +1,94 @@
 import 'dart:io';
 
 import 'driver_release.dart';
+import 'peer_state.dart';
 import 'pidfd.dart';
 
+/// What reading a driver's release off a connected socket found:
+/// [ReleaseRead] on success, or one of four reasons it wasn't. A caller
+/// refuses on every one of the four; which one it got is for the log.
+sealed class DriverReleaseRead {
+  const DriverReleaseRead();
+}
+
+final class ReleaseRead extends DriverReleaseRead {
+  const ReleaseRead(this.release);
+  final DriverRelease release;
+}
+
+/// This machine can't check at all: off Linux, on an ABI
+/// [Pidfd.isSupported] hasn't been checked against, or on a kernel without
+/// `SO_PEERPIDFD`.
+final class Unsupported extends DriverReleaseRead {
+  const Unsupported();
+}
+
+/// Checked, and the peer's opened pidfd says it is gone: it had exited or
+/// been reaped, or it exited between the cgroup read and the re-check that
+/// follows it (when its pid may already name something else).
+final class PeerGone extends DriverReleaseRead {
+  const PeerGone();
+}
+
+/// Checked, but the kernel's answer couldn't be read: the peer's pidfd
+/// couldn't be opened (the fd table full, no peer credentials, and so on),
+/// its state was [Unobservable], or it was still running but its cgroup
+/// file couldn't be read. Not evidence the peer is gone.
+final class PeerUnobservable extends DriverReleaseRead {
+  const PeerUnobservable();
+}
+
+/// Checked, read the cgroup of a peer still running after the read, but
+/// it isn't shaped like a per-release slice: a process not started that
+/// way, not a parsing failure to retry.
+final class NotAReleaseSlice extends DriverReleaseRead {
+  const NotAReleaseSlice();
+}
+
 /// The release of whoever is on the other end of [socket], read from its
-/// cgroup via `SO_PEERPIDFD`. Null off Linux, or where the kernel calls
-/// this needs aren't available (no `SO_PEERPIDFD`, an unreadable `/proc`
-/// entry, or a peer process whose cgroup isn't a per-release slice).
-Future<DriverRelease?> driverReleaseOf(Socket socket) async {
-  final pidfd = pidfdOfSocket(socket);
-  if (pidfd == null) return null;
+/// cgroup via `SO_PEERPIDFD`. Synchronous, like [Pidfd.state], so the
+/// pidfd stays open and unshared between its reads.
+DriverReleaseRead driverReleaseOf(Socket socket) {
+  final Pidfd pidfd;
+  switch (Pidfd.ofSocket(socket)) {
+    case PeerPidfdUnsupported():
+      return const Unsupported();
+    case PeerPidfdUnreadable():
+      return const PeerUnobservable();
+    case PeerPidfdOpened(pidfd: final opened):
+      pidfd = opened;
+  }
   try {
-    final pid = await pidOfPidfd(pidfd);
-    if (pid == null) return null;
-    final DriverRelease? release;
-    try {
-      final cgroup = await File('/proc/$pid/cgroup').readAsString();
-      release = DriverRelease.parse(cgroup);
-    } on FileSystemException {
-      return null;
+    final int pid;
+    switch (pidfd.state()) {
+      case Running(pid: final running):
+        pid = running;
+      case Exited() || Reaped():
+        return const PeerGone();
+      case Unobservable():
+        return const PeerUnobservable();
     }
-    // TOCTOU guard: the pid could have exited and been reaped between the
-    // cgroup read above and here.
-    return await pidfdStillNames(pidfd, pid) ? release : null;
+    String? cgroup;
+    try {
+      cgroup = File('/proc/$pid/cgroup').readAsStringSync();
+    } on FileSystemException {
+      cgroup = null;
+    }
+    // Nothing read above counts until the pidfd confirms the same process
+    // still holds that pid: it could have exited, and the pid been reused,
+    // in between.
+    switch (pidfd.state()) {
+      case Running(pid: final still) when still == pid:
+        break;
+      case Running() || Exited() || Reaped():
+        return const PeerGone();
+      case Unobservable():
+        return const PeerUnobservable();
+    }
+    if (cgroup == null) return const PeerUnobservable();
+    final release = DriverRelease.parse(cgroup);
+    return release == null ? const NotAReleaseSlice() : ReleaseRead(release);
   } finally {
-    closePidfd(pidfd);
+    pidfd.close();
   }
 }
