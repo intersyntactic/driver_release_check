@@ -63,6 +63,24 @@ numeric value isn't the same on every architecture), and on a kernel new
 enough to have `SO_PEERPIDFD` (6.5): `driverReleaseOf` answers
 `Unsupported` rather than guessing elsewhere.
 
+`TakeBody` and `DriverReleaseExpectedBody` are the bodies of the
+logbook's `take` and `driver-release-expected` entries:
+
+```
+user 1001
+nonce 0123456789abcdef0123456789abcdef
+```
+
+```
+pool web-request
+release <40-hex sha>-<12-hex digest>
+```
+
+Each parses back only from exactly its two lines, each ending in a
+newline. A take's `nonce` is sixteen random bytes (`TakeNonce`) that a
+driver process mints once at start; the expected release never carries
+a unit.
+
 Shared by [intersyntactic/airlock](https://github.com/intersyntactic/airlock),
 which checks a driver's release before dialling it, and
 [intersyntactic/logbook](https://github.com/intersyntactic/logbook), which
