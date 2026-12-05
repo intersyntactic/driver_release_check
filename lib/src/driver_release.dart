@@ -6,8 +6,10 @@
 /// where `digest` is a SHA-256 over the release's *config*, not a hash of
 /// the code — so the same commit can carry a different digest if deployed
 /// under a changed unit, user or secret). [unit] is the systemd service
-/// name, or empty on a release built by [parseExpected], which names no
-/// unit at all.
+/// name read off a live process's cgroup, or null for a release built by
+/// [parseExpected], which names no unit at all — never an empty string
+/// standing in for "none", which [toString] could not then read back as
+/// its own output.
 ///
 /// A pure value: no `dart:io`, no socket type, in its own public API —
 /// [driverReleaseOf] (this package's own `driver_release_of.dart`) is what
@@ -18,7 +20,7 @@ final class DriverRelease {
 
   final String sha;
   final String digest;
-  final String unit;
+  final String? unit;
 
   static final _shape = RegExp(
     r'^0::/system\.slice/system-release_([0-9a-f]{40})_([0-9a-f]{12})\.slice/'
@@ -54,7 +56,7 @@ final class DriverRelease {
     final match = _expectedShape.firstMatch(releaseId);
     return match == null
         ? null
-        : DriverRelease._(match.group(1)!, match.group(2)!, '');
+        : DriverRelease._(match.group(1)!, match.group(2)!, null);
   }
 
   /// Whether [other] names the same sha and digest as this one. Never
@@ -64,5 +66,8 @@ final class DriverRelease {
       sha == other.sha && digest == other.digest;
 
   @override
-  String toString() => unit.isEmpty ? '$sha-$digest' : '$unit@$sha-$digest';
+  String toString() => switch (unit) {
+    null => '$sha-$digest',
+    final unit => '$unit@$sha-$digest',
+  };
 }

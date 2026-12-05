@@ -1,3 +1,11 @@
+## 0.2.0
+
+- Breaking: `DriverRelease.unit` is `String?`, null for a release with no
+  unit (one built by `parseExpected`), rather than `''` standing in for
+  "none" — the empty string couldn't round-trip through `toString`, which
+  always treated a non-empty unit as present (logbook-format-2a, reviewing
+  `is_logbook_format`'s own `driver-release-expected` encoding).
+
 ## 0.1.0
 
 - Initial release: `DriverRelease` (pure value, parse/parseExpected/matches),
