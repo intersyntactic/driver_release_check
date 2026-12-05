@@ -1,12 +1,79 @@
-/// The commit and config identity of a driver process. [sha] names which
-/// code is running; [digest] names the systemd unit, env and secrets it's
-/// running under — the release's config identity (`enspyrco/infra`#408's
-/// per-release systemd slice and `scripts/lib/release_deploy.dart`'s own
-/// naming: `system-release_<sha>_<digest>.slice/intersyntactic-<unit>.service`,
-/// where `digest` is a SHA-256 over the release's *config*, not a hash of
-/// the code — so the same commit can carry a different digest if deployed
-/// under a changed unit, user or secret). [unit] is the systemd service
-/// name read off a live process's cgroup, or null for a release built by
+/// A git commit's own sha1, as named by `enspyrco/infra`'s per-release
+/// systemd slice and `scripts/lib/release_deploy.dart`: 40 lowercase hex
+/// digits. Never confused with a [ConfigDigest] — both are hex strings,
+/// but of different lengths and meaning, so keeping them as plain
+/// `String`s would let one be passed where the other belongs.
+final class CommitSha {
+  const CommitSha._(this.value);
+
+  final String value;
+
+  static final _shape = RegExp(r'^[0-9a-f]{40}$');
+
+  static CommitSha? parse(String value) =>
+      _shape.hasMatch(value) ? CommitSha._(value) : null;
+
+  @override
+  bool operator ==(Object other) => other is CommitSha && other.value == value;
+
+  @override
+  int get hashCode => value.hashCode;
+
+  @override
+  String toString() => value;
+}
+
+/// The first 12 hex digits of a SHA-256 over a release's *config* (its
+/// systemd unit, env and secrets) — not a hash of the code, so the same
+/// [CommitSha] can carry a different [ConfigDigest] if deployed under a
+/// changed unit, user or secret.
+final class ConfigDigest {
+  const ConfigDigest._(this.value);
+
+  final String value;
+
+  static final _shape = RegExp(r'^[0-9a-f]{12}$');
+
+  static ConfigDigest? parse(String value) =>
+      _shape.hasMatch(value) ? ConfigDigest._(value) : null;
+
+  @override
+  bool operator ==(Object other) =>
+      other is ConfigDigest && other.value == value;
+
+  @override
+  int get hashCode => value.hashCode;
+
+  @override
+  String toString() => value;
+}
+
+/// A systemd unit's own name (`intersyntactic-<name>.service`'s `<name>`),
+/// lowercase letters, digits and hyphens.
+final class UnitName {
+  const UnitName._(this.value);
+
+  final String value;
+
+  static final _shape = RegExp(r'^[a-z0-9-]+$');
+
+  static UnitName? parse(String value) =>
+      _shape.hasMatch(value) ? UnitName._(value) : null;
+
+  @override
+  bool operator ==(Object other) => other is UnitName && other.value == value;
+
+  @override
+  int get hashCode => value.hashCode;
+
+  @override
+  String toString() => value;
+}
+
+/// The commit and config identity of a driver process: [sha] names which
+/// code is running, [digest] names the config it's running under (see
+/// [ConfigDigest]'s own doc). [unit] is the systemd service name read off
+/// a live process's cgroup, or null for a release built by
 /// [parseExpected], which names no unit at all — never an empty string
 /// standing in for "none", which [toString] could not then read back as
 /// its own output.
@@ -18,9 +85,9 @@
 final class DriverRelease {
   const DriverRelease._(this.sha, this.digest, this.unit);
 
-  final String sha;
-  final String digest;
-  final String? unit;
+  final CommitSha sha;
+  final ConfigDigest digest;
+  final UnitName? unit;
 
   static final _shape = RegExp(
     r'^0::/system\.slice/system-release_([0-9a-f]{40})_([0-9a-f]{12})\.slice/'
@@ -35,10 +102,12 @@ final class DriverRelease {
     for (final line in cgroupFileContents.split('\n')) {
       final match = _shape.firstMatch(line.trim());
       if (match != null) {
+        // The outer regex already constrains each group to exactly the
+        // shape its own type's parse checks again, so this can't fail.
         return DriverRelease._(
-          match.group(1)!,
-          match.group(2)!,
-          match.group(3)!,
+          CommitSha.parse(match.group(1)!)!,
+          ConfigDigest.parse(match.group(2)!)!,
+          UnitName.parse(match.group(3)!)!,
         );
       }
     }
@@ -56,7 +125,11 @@ final class DriverRelease {
     final match = _expectedShape.firstMatch(releaseId);
     return match == null
         ? null
-        : DriverRelease._(match.group(1)!, match.group(2)!, null);
+        : DriverRelease._(
+            CommitSha.parse(match.group(1)!)!,
+            ConfigDigest.parse(match.group(2)!)!,
+            null,
+          );
   }
 
   /// Whether [other] names the same sha and digest as this one. Never

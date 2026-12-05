@@ -5,6 +5,26 @@ import 'package:is_driver_release_check/is_driver_release_check.dart';
 import 'package:test/test.dart';
 
 void main() {
+  group('CommitSha.parse', () {
+    test('reads 40 lowercase hex digits', () {
+      expect(CommitSha.parse('a' * 40), isNotNull);
+    });
+    test('null for the wrong length or non-hex characters', () {
+      expect(CommitSha.parse('a' * 39), isNull);
+      expect(CommitSha.parse('g' * 40), isNull);
+    });
+  });
+
+  group('ConfigDigest.parse', () {
+    test('reads 12 lowercase hex digits', () {
+      expect(ConfigDigest.parse('b' * 12), isNotNull);
+    });
+    test('null for the wrong length or non-hex characters', () {
+      expect(ConfigDigest.parse('b' * 11), isNull);
+      expect(ConfigDigest.parse('g' * 12), isNull);
+    });
+  });
+
   group('DriverRelease.parse', () {
     test('reads sha, digest and unit from a per-release cgroup line', () {
       final release = DriverRelease.parse(
@@ -12,9 +32,9 @@ void main() {
         '${'a' * 40}_${'b' * 12}.slice/intersyntactic-file-driver.service\n',
       );
       expect(release, isNotNull);
-      expect(release!.sha, 'a' * 40);
-      expect(release.digest, 'b' * 12);
-      expect(release.unit, 'file-driver');
+      expect(release!.sha, CommitSha.parse('a' * 40));
+      expect(release.digest, ConfigDigest.parse('b' * 12));
+      expect(release.unit, UnitName.parse('file-driver'));
     });
 
     test('null for a cgroup with no per-release slice line', () {
@@ -24,12 +44,10 @@ void main() {
 
   group('DriverRelease.parseExpected', () {
     test('reads sha and digest, with no unit', () {
-      final release = DriverRelease.parseExpected(
-        '${'c' * 40}-${'d' * 12}',
-      );
+      final release = DriverRelease.parseExpected('${'c' * 40}-${'d' * 12}');
       expect(release, isNotNull);
-      expect(release!.sha, 'c' * 40);
-      expect(release.digest, 'd' * 12);
+      expect(release!.sha, CommitSha.parse('c' * 40));
+      expect(release.digest, ConfigDigest.parse('d' * 12));
       expect(release.unit, isNull);
     });
 
@@ -75,70 +93,50 @@ void main() {
     });
   });
 
+  group('Pidfd.isSupported', () {
+    test('false off Linux', () {
+      if (!Platform.isLinux) expect(Pidfd.isSupported, isFalse);
+    });
+  });
+
   group('driverReleaseOf, over a real Unix domain socket', () {
-    test('null off Linux; a real release on Linux reads non-null', () async {
-      final directory = await Directory.systemTemp.createTemp(
-        'driver_release_test',
-      );
-      addTearDown(() => directory.delete(recursive: true));
-      final address = InternetAddress(
-        '${directory.path}/socket',
-        type: InternetAddressType.unix,
-      );
-      final server = await ServerSocket.bind(address, 0);
-      final client = await Socket.connect(address, 0);
-      addTearDown(() async {
-        client.destroy();
-        await server.close();
-      });
-      if (Platform.isLinux) {
-        // This test process' own cgroup is not a per-release slice under
-        // `dart test`, so even on Linux this reads as unparseable — not
-        // skipped, since that's still worth asserting (null, not a throw).
-        expect(await driverReleaseOf(client), isNull);
-        return;
-      }
-      expect(await driverReleaseOf(client), isNull);
-    });
-  });
-
-  group('pidfdOfSocket, over a real Unix domain socket', () {
-    test('null off Linux; a readable fd on Linux gets closed cleanly',
-        () async {
-      final directory = await Directory.systemTemp.createTemp(
-        'driver_release_test',
-      );
-      addTearDown(() => directory.delete(recursive: true));
-      final address = InternetAddress(
-        '${directory.path}/socket',
-        type: InternetAddressType.unix,
-      );
-      final server = await ServerSocket.bind(address, 0);
-      final client = await Socket.connect(address, 0);
-      addTearDown(() async {
-        client.destroy();
-        await server.close();
-      });
-      final pidfd = pidfdOfSocket(client);
-      if (!Platform.isLinux) {
-        expect(pidfd, isNull);
-        return;
-      }
-      expect(pidfd, isNotNull);
-      final pid = await pidOfPidfd(pidfd!);
-      expect(pid, isNotNull);
-      expect(await pidfdStillNames(pidfd, pid!), isTrue);
-      closePidfd(pidfd);
-    });
-  });
-
-  group('pidfd lifecycle, against a real child process (Linux only)', () {
     test(
-      'still-names while the child is alive, not once it has been killed '
-      'and reaped',
+      'Unsupported off Linux; NotAReleaseSlice for this test process\' '
+      'own cgroup on Linux (not a per-release slice under `dart test`)',
       () async {
+        final directory = await Directory.systemTemp.createTemp(
+          'driver_release_test',
+        );
+        addTearDown(() => directory.delete(recursive: true));
+        final address = InternetAddress(
+          '${directory.path}/socket',
+          type: InternetAddressType.unix,
+        );
+        final server = await ServerSocket.bind(address, 0);
+        final client = await Socket.connect(address, 0);
+        addTearDown(() async {
+          client.destroy();
+          await server.close();
+        });
+        final read = await driverReleaseOf(client);
         if (!Platform.isLinux) {
-          markTestSkipped('pidfd is Linux-only; see driverReleaseOf');
+          expect(read, isA<Unsupported>());
+          return;
+        }
+        expect(read, isA<NotAReleaseSlice>());
+      },
+    );
+  });
+
+  group('Pidfd lifecycle, against a real child process (Linux only)', () {
+    test(
+      'Running(childPid) while alive, never Running again once killed, '
+      'settling at Reaped once the kernel has recycled its pid '
+      '(reporting any zombie window along the way as Exited, not '
+      'Running or Reaped)',
+      () async {
+        if (!Platform.isLinux || !Pidfd.isSupported) {
+          markTestSkipped('Pidfd is Linux-only; see Pidfd.isSupported');
           return;
         }
         final directory = await Directory.systemTemp.createTemp(
@@ -164,18 +162,72 @@ void main() {
 
         final peer = await server.first;
         addTearDown(() => peer.destroy());
-        final pidfd = pidfdOfSocket(peer);
+        final pidfd = Pidfd.ofSocket(peer);
         expect(pidfd, isNotNull);
+        addTearDown(() => pidfd!.close());
 
-        final pid = await pidOfPidfd(pidfd!);
-        expect(pid, childPid);
-        expect(await pidfdStillNames(pidfd, pid!), isTrue);
+        expect(await pidfd!.state(), Running(childPid));
 
         child.kill();
-        await child.exitCode; // waits for the kernel to reap it
+        final exitCode = child.exitCode; // not awaited yet: don't force a reap
 
-        expect(await pidfdStillNames(pidfd, pid), isFalse);
-        closePidfd(pidfd);
+        final seen = <PeerState>[];
+        final deadline = DateTime.now().add(const Duration(seconds: 5));
+        while (DateTime.now().isBefore(deadline)) {
+          final state = await pidfd.state();
+          seen.add(state);
+          if (state is Reaped) break;
+          await Future<void>.delayed(const Duration(milliseconds: 5));
+        }
+        await exitCode; // now let the kernel finish reaping, for cleanup
+
+        expect(seen, isNotEmpty);
+        expect(seen.last, isA<Reaped>());
+        for (final state in seen) {
+          expect(
+            state,
+            anyOf(equals(Running(childPid)), isA<Exited>(), isA<Reaped>()),
+            reason: 'never a different pid, never a crash',
+          );
+        }
+        // Once gone, never reported as running again.
+        final firstGone = seen.indexWhere((s) => s is! Running);
+        if (firstGone != -1) {
+          expect(
+            seen.skip(firstGone).any((s) => s is Running),
+            isFalse,
+            reason: 'no flapping back to Running once exited or reaped',
+          );
+        }
+      },
+    );
+
+    test(
+      'close() is idempotent, and every method throws StateError '
+      'after close',
+      () async {
+        if (!Platform.isLinux || !Pidfd.isSupported) {
+          markTestSkipped('Pidfd is Linux-only; see Pidfd.isSupported');
+          return;
+        }
+        final directory = await Directory.systemTemp.createTemp(
+          'driver_release_test',
+        );
+        addTearDown(() => directory.delete(recursive: true));
+        final address = InternetAddress(
+          '${directory.path}/socket',
+          type: InternetAddressType.unix,
+        );
+        final server = await ServerSocket.bind(address, 0);
+        final client = await Socket.connect(address, 0);
+        addTearDown(() async {
+          client.destroy();
+          await server.close();
+        });
+        final pidfd = Pidfd.ofSocket(client)!;
+        pidfd.close();
+        pidfd.close(); // idempotent: must not throw
+        await expectLater(pidfd.state(), throwsStateError);
       },
     );
   });
