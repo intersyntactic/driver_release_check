@@ -130,10 +130,9 @@ void main() {
 
   group('Pidfd lifecycle, against a real child process (Linux only)', () {
     test(
-      'Running(childPid) while alive, never Running again once killed, '
-      'settling at Reaped once the kernel has recycled its pid '
-      '(reporting any zombie window along the way as Exited, not '
-      'Running or Reaped)',
+      'Running(childPid) while alive; strictly Exited (a real zombie, '
+      'never Reaped) once killed while its parent is still alive and '
+      'never reaps it; Reaped only once that parent is gone too',
       () async {
         if (!Platform.isLinux || !Pidfd.isSupported) {
           markTestSkipped('Pidfd is Linux-only; see Pidfd.isSupported');
@@ -150,12 +149,21 @@ void main() {
         final server = await ServerSocket.bind(address, 0);
         addTearDown(() => server.close());
 
-        final child = await Process.start('dart', [
-          'run',
-          'test/_pidfd_child.dart',
-          address.address,
+        // Dart's own process manager reaps a direct child on SIGCHLD
+        // whether or not anything awaits its exitCode, so a direct
+        // `Process.start` child can never be observed as a zombie — the
+        // reap always wins the race. `sh` backgrounds the real peer, then
+        // execs into `sleep`, which never calls wait() on anything it
+        // didn't start waiting for: once the peer is killed, it stays a
+        // zombie under `sleep` until `sleep` itself is killed.
+        final shell = await Process.start('sh', [
+          '-c',
+          'dart run test/_pidfd_child.dart ${address.address} & '
+              'exec sleep 60',
         ]);
-        final childLines = child.stdout
+        addTearDown(() => shell.kill(ProcessSignal.sigkill));
+
+        final childLines = shell.stdout
             .transform(const SystemEncoding().decoder)
             .transform(const LineSplitter());
         final childPid = int.parse(await childLines.first);
@@ -168,37 +176,39 @@ void main() {
 
         expect(await pidfd!.state(), Running(childPid));
 
-        child.kill();
-        final exitCode = child.exitCode; // not awaited yet: don't force a reap
+        Process.killPid(childPid, ProcessSignal.sigkill);
 
-        final seen = <PeerState>[];
-        final deadline = DateTime.now().add(const Duration(seconds: 5));
-        while (DateTime.now().isBefore(deadline)) {
-          final state = await pidfd.state();
-          seen.add(state);
-          if (state is Reaped) break;
-          await Future<void>.delayed(const Duration(milliseconds: 5));
-        }
-        await exitCode; // now let the kernel finish reaping, for cleanup
-
-        expect(seen, isNotEmpty);
-        expect(seen.last, isA<Reaped>());
-        for (final state in seen) {
+        // sleep is still alive and never reaps its background job, so
+        // this must land on Exited and stay there — never Reaped, which
+        // would mean POLLIN handling is lying about who reaped it.
+        PeerState state = const Running(-1);
+        final exitedDeadline = DateTime.now().add(const Duration(seconds: 5));
+        while (DateTime.now().isBefore(exitedDeadline)) {
+          state = await pidfd.state();
+          if (state is Exited) break;
           expect(
             state,
-            anyOf(equals(Running(childPid)), isA<Exited>(), isA<Reaped>()),
-            reason: 'never a different pid, never a crash',
+            isNot(isA<Reaped>()),
+            reason: 'sleep never reaps; this pid cannot be gone-for-good yet',
           );
+          await Future<void>.delayed(const Duration(milliseconds: 5));
         }
-        // Once gone, never reported as running again.
-        final firstGone = seen.indexWhere((s) => s is! Running);
-        if (firstGone != -1) {
-          expect(
-            seen.skip(firstGone).any((s) => s is Running),
-            isFalse,
-            reason: 'no flapping back to Running once exited or reaped',
-          );
+        expect(state, isA<Exited>());
+
+        // Kill sleep too: the zombie is orphaned and reparented to
+        // whichever subreaper (ultimately init) reaps stray children,
+        // which should happen promptly.
+        shell.kill(ProcessSignal.sigkill);
+        await shell.exitCode;
+
+        PeerState finalState = state;
+        final reapedDeadline = DateTime.now().add(const Duration(seconds: 5));
+        while (DateTime.now().isBefore(reapedDeadline)) {
+          finalState = await pidfd.state();
+          if (finalState is Reaped) break;
+          await Future<void>.delayed(const Duration(milliseconds: 20));
         }
+        expect(finalState, isA<Reaped>());
       },
     );
 
