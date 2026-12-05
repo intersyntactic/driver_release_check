@@ -3,6 +3,8 @@
 library;
 
 export 'src/driver_release.dart';
+export 'src/driver_release_expected_body.dart';
 export 'src/driver_release_of.dart';
 export 'src/peer_state.dart' hide peerStateFromKernel;
 export 'src/pidfd.dart';
+export 'src/take_body.dart';

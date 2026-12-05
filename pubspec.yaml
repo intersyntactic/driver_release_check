@@ -5,7 +5,7 @@ description: >-
   the driver's own say-so, and whether it matches what's expected. Shared by
   the airlock, which dials a driver's socket, and the logbook, which takes a
   pool member's own connection.
-version: 0.3.0
+version: 0.3.1
 repository: https://github.com/intersyntactic/driver_release_check
 
 environment:
@@ -13,6 +13,8 @@ environment:
 
 dependencies:
   ffi: ^2.2.0
+  is_logbook_format: ^0.2.3
+  is_unix_socket_user_check: ^0.2.1
 
 dev_dependencies:
   lints: ^6.1.0
