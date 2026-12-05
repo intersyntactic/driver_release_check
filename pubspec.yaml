@@ -1,0 +1,16 @@
+name: is_driver_release_check
+description: >-
+  Which release (commit sha, config digest, systemd unit) a connected driver
+  is actually running, read from the kernel's cgroup rather than trusted from
+  the driver's own say-so, and whether it matches what's expected. Shared by
+  the airlock, which dials a driver's socket, and the logbook, which takes a
+  pool member's own connection.
+version: 0.1.0
+repository: https://github.com/intersyntactic/driver_release_check
+
+environment:
+  sdk: ^3.13.0
+
+dev_dependencies:
+  lints: ^6.1.0
+  test: ^1.33.0
