@@ -4,8 +4,10 @@
   bodies of the logbook's `take` and `driver-release-expected` entries.
   Each encodes to exactly two lines and parses back only from exactly
   those two lines. A `DriverReleaseExpectedBody` drops its release's unit
-  when built (via the new `DriverRelease.withoutUnit`), so a body always
-  equals what it parses back as. They
+  when built (via the new `DriverRelease.withoutUnit`), and both bodies
+  have value `==` and `hashCode`, so a body always equals what it parses
+  back as. `TakeNonce.generate()` always reads `Random.secure()` and
+  takes no other source, so no nonce can be predicted. They
   live here rather than in `is_logbook_format`, which as a leaf can't
   depend on this package or on `is_unix_socket_user_check`.
 - New dependencies: `is_logbook_format` (`DriverPoolName`) and

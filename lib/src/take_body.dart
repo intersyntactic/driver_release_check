@@ -19,9 +19,11 @@ final class TakeNonce {
 
   static final _hex = RegExp('^[0-9a-f]{${length * 2}}\$');
 
-  /// A fresh nonce from [random], a secure one unless given.
-  factory TakeNonce.generate([Random? random]) {
-    final source = random ?? Random.secure();
+  /// A fresh nonce from a secure random source. There is no way to pass
+  /// another source, so no nonce can be predicted; a fixed one comes only
+  /// from [parse].
+  factory TakeNonce.generate() {
+    final source = Random.secure();
     return TakeNonce._(
       List.generate(
         length,
@@ -84,4 +86,11 @@ final class TakeBody {
 
   Uint8List encode() =>
       ascii.encode('$_user${user.number}\n$_nonce${nonce.hex}\n');
+
+  @override
+  bool operator ==(Object other) =>
+      other is TakeBody && other.user == user && other.nonce == nonce;
+
+  @override
+  int get hashCode => Object.hash(user, nonce);
 }

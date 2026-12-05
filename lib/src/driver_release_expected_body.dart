@@ -46,4 +46,13 @@ final class DriverReleaseExpectedBody {
     '$_pool${pool.name}\n'
     '$_release${release.sha.value}-${release.digest.value}\n',
   );
+
+  @override
+  bool operator ==(Object other) =>
+      other is DriverReleaseExpectedBody &&
+      other.pool == pool &&
+      other.release == release;
+
+  @override
+  int get hashCode => Object.hash(pool, release);
 }

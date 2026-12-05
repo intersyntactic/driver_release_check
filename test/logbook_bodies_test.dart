@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:is_driver_release_check/is_driver_release_check.dart';
@@ -13,7 +12,7 @@ void main() {
 
   group('TakeNonce', () {
     test('is sixteen bytes, read back from its hex', () {
-      final n = TakeNonce.generate(Random(1));
+      final n = TakeNonce.generate();
       expect(n.bytes.length, TakeNonce.length);
       expect(TakeNonce.parse(n.hex), n);
     });
@@ -39,8 +38,8 @@ void main() {
       final body = DriverReleaseExpectedBody(pool, release).encode();
       expect(utf8.decode(body), 'pool web-request\nrelease $id\n');
       final read = DriverReleaseExpectedBody.parse(body)!;
-      expect(read.pool, pool);
-      expect(read.release.matches(release), isTrue);
+      expect(read, DriverReleaseExpectedBody(pool, release));
+      expect(read.hashCode, DriverReleaseExpectedBody(pool, release).hashCode);
       expect(read.release.unit, isNull);
     });
 
@@ -53,10 +52,7 @@ void main() {
       final body = DriverReleaseExpectedBody(pool, observed);
       expect(body.release.unit, isNull);
       expect(utf8.decode(body.encode()), 'pool web-request\nrelease $id\n');
-      expect(
-        DriverReleaseExpectedBody.parse(body.encode())!.release,
-        body.release,
-      );
+      expect(DriverReleaseExpectedBody.parse(body.encode()), body);
     });
 
     test('refuses extra lines, a bad release and a bad pool', () {
@@ -80,15 +76,16 @@ void main() {
   });
 
   group('TakeBody', () {
-    final nonce = TakeNonce.generate(Random(2));
+    final nonce = TakeNonce.generate();
     final user = UserId.parse(1001)!;
 
     test('is exactly the user and nonce lines, read back', () {
       final body = TakeBody(user, nonce).encode();
       expect(utf8.decode(body), 'user 1001\nnonce ${nonce.hex}\n');
       final read = TakeBody.parse(body)!;
-      expect(read.user.number, 1001);
-      expect(read.nonce, nonce);
+      expect(read, TakeBody(user, nonce));
+      expect(read.hashCode, TakeBody(user, nonce).hashCode);
+      expect(read, isNot(TakeBody(user, TakeNonce.generate())));
     });
 
     test('refuses extra lines, a refused uid and a missing newline', () {
