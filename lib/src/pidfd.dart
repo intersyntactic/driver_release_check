@@ -4,13 +4,19 @@ import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart' as pkg_ffi;
 
+import 'peer_state.dart';
+
 const _solSocket = 1;
-// The asm-generic value, correct for the x86-64 and arm64 boxes this runs
-// on; wrong on alpha, mips, parisc and sparc, which define their own —
-// [pidfdOfSocket] refuses rather than guessing on an architecture this
-// hasn't been checked against.
+// SO_PEERPIDFD and ENOPROTOOPT take their asm-generic values, which hold on
+// every ABI in _supportedAbis; alpha, mips, parisc and sparc define their
+// own, so Pidfd.isSupported refuses rather than guessing there.
 const _soPeerPidfd = 77;
-const _knownArches = {'x64', 'arm64', 'riscv64'};
+const _enoprotoopt = 92;
+const _supportedAbis = {
+  ffi.Abi.linuxX64,
+  ffi.Abi.linuxArm64,
+  ffi.Abi.linuxRiscv64,
+};
 
 final int Function(int) _libcClose = ffi.DynamicLibrary.process()
     .lookupFunction<ffi.Int32 Function(ffi.Int32), int Function(int)>('close');
@@ -27,67 +33,45 @@ final class _Pollfd extends ffi.Struct {
 }
 
 const _pollin = 0x0001;
+const _pollAttempts = 3;
 
-final int Function(ffi.Pointer<_Pollfd>, int, int) _poll = ffi.DynamicLibrary
-    .process()
-    .lookupFunction<
+final int Function(ffi.Pointer<_Pollfd>, int, int) _poll =
+    ffi.DynamicLibrary.process().lookupFunction<
       ffi.Int32 Function(ffi.Pointer<_Pollfd>, ffi.IntPtr, ffi.Int32),
       int Function(ffi.Pointer<_Pollfd>, int, int)
     >('poll');
 
-/// What a [Pidfd] says about the process it names: [Running] while the
-/// kernel has not yet delivered its exit (`poll`'s own `POLLIN` on the
-/// pidfd, never fdinfo's `Pid:` line alone — that line still names the
-/// real pid for a zombie, a process that has exited but not yet been
-/// reaped by its parent, so reading it without also polling would read a
-/// zombie as alive); [Exited] once `POLLIN` fires but the task is still
-/// unreaped (fdinfo's `Pid:` is still a real number); [Reaped] once the
-/// pid has been recycled (fdinfo's `Pid:` reads `-1`).
-sealed class PeerState {
-  const PeerState();
+/// What [Pidfd.ofSocket] got from a socket's peer.
+sealed class PeerPidfd {
+  const PeerPidfd();
 }
 
-/// The peer is running, as this process's own pid.
-final class Running extends PeerState {
-  const Running(this.pid);
-  final int pid;
-
-  @override
-  bool operator ==(Object other) => other is Running && other.pid == pid;
-
-  @override
-  int get hashCode => pid.hashCode;
-
-  @override
-  String toString() => 'Running($pid)';
+final class PeerPidfdOpened extends PeerPidfd {
+  const PeerPidfdOpened(this.pidfd);
+  final Pidfd pidfd;
 }
 
-/// The peer has exited but not yet been reaped by its parent (a zombie):
-/// gone for the purpose of "is it still doing work", but its pid is not
-/// yet free for the kernel to hand to something else.
-final class Exited extends PeerState {
-  const Exited();
-
-  @override
-  String toString() => 'Exited()';
+/// This machine can't read a peer's pidfd at all: off Linux, on an ABI
+/// [Pidfd.isSupported] hasn't been checked against, or on a kernel older
+/// than `SO_PEERPIDFD` (6.5), which answers `ENOPROTOOPT`.
+final class PeerPidfdUnsupported extends PeerPidfd {
+  const PeerPidfdUnsupported();
 }
 
-/// The peer has been reaped: its pid may already name a different
-/// process entirely. Never treat this [Pidfd] as naming anything from
-/// here on.
-final class Reaped extends PeerState {
-  const Reaped();
-
-  @override
-  String toString() => 'Reaped()';
+/// The kernel supports `SO_PEERPIDFD` but refused this socket: the peer
+/// is gone, this isn't a connected Unix-domain socket, the fd table is
+/// full, and so on. [error] says which.
+final class PeerPidfdUnreadable extends PeerPidfd {
+  const PeerPidfdUnreadable(this.error);
+  final OSError error;
 }
 
 /// A `pidfd`: a kernel reference to one process's task that stays valid
 /// even once its pid number is reused by something else, read off a
 /// connected socket's peer via `SO_PEERPIDFD`. Owns exactly one file
-/// descriptor; [close] is idempotent, and every other method throws
-/// [StateError] once closed. A [Pidfd] never closed explicitly is closed
-/// by its own [Finalizer] when garbage collected — a safety net, not a
+/// descriptor; [close] is idempotent, and [state] throws [StateError] once
+/// closed. A [Pidfd] never closed explicitly is closed by its own
+/// [Finalizer] when garbage collected, a safety net rather than a
 /// substitute for calling [close].
 final class Pidfd {
   Pidfd._(int fd) : _fd = fd {
@@ -98,70 +82,73 @@ final class Pidfd {
 
   static final _finalizer = Finalizer<int>(_libcClose);
 
-  /// Whether this platform and architecture are ones [ofSocket] has
-  /// actually been checked against — never Linux on an architecture this
-  /// hasn't been verified on, which would otherwise read `_soPeerPidfd`'s
-  /// hardcoded value against a kernel that assigns it differently. A
-  /// caller that wants "couldn't check" (this is false) kept apart from
-  /// "checked and the peer is gone" (`ofSocket` returned null despite
-  /// this being true) checks this first.
+  /// Whether this is Linux on an ABI whose `SO_PEERPIDFD` value has been
+  /// checked. [ofSocket] checks this itself.
   static bool get isSupported =>
-      Platform.isLinux &&
-      _knownArches.contains(ffi.Abi.current().toString().split('_').last);
+      Platform.isLinux && _supportedAbis.contains(ffi.Abi.current());
 
-  /// The pidfd of whoever is on the other end of [socket], via
-  /// `SO_PEERPIDFD`. Null when the socket option isn't readable (the peer
-  /// is gone, or this isn't a connected Unix-domain socket at all) —
-  /// meaningful only when [isSupported] is true; a caller on a platform
-  /// [isSupported] refuses should check that first; this never checks it
-  /// itself, so a null here always means "checked and failed," not "could
-  /// not check."
-  static Pidfd? ofSocket(Socket socket) {
+  /// The pidfd of whoever is on the other end of [socket].
+  static PeerPidfd ofSocket(Socket socket) {
+    if (!isSupported) return const PeerPidfdUnsupported();
+    final OSError error;
     try {
       final bytes = socket.getRawOption(
         RawSocketOption(_solSocket, _soPeerPidfd, Uint8List(4)),
       );
-      return Pidfd._(ByteData.sublistView(bytes).getInt32(0, Endian.host));
-    } on SocketException {
-      return null;
+      return PeerPidfdOpened(
+        Pidfd._(ByteData.sublistView(bytes).getInt32(0, Endian.host)),
+      );
+    } on OSError catch (e) {
+      error = e;
+    } on SocketException catch (e) {
+      error = e.osError ?? OSError(e.message);
     }
+    return error.errorCode == _enoprotoopt
+        ? const PeerPidfdUnsupported()
+        : PeerPidfdUnreadable(error);
   }
 
-  /// This pidfd's own state, read fresh each call: [Running] with the
-  /// pid it currently names, [Exited] for a zombie, or [Reaped] once
-  /// that pid has been recycled.
-  Future<PeerState> state() async {
+  /// This pidfd's state, read fresh each call. Synchronous, so nothing can
+  /// close this [Pidfd] (and free its fd number for reuse) between the
+  /// `poll` and the fdinfo read.
+  PeerState state() {
     final fd = _checkOpen();
-    final exited = await _polledForExit(fd);
-    final pid = await _pidFromFdinfo(fd);
-    if (pid == null) return const Reaped();
-    return exited ? const Exited() : Running(pid);
-  }
-
-  Future<bool> _polledForExit(int fd) async {
-    final pollfds = pkg_ffi.calloc<_Pollfd>();
-    try {
-      pollfds.ref.fd = fd;
-      pollfds.ref.events = _pollin;
-      final result = _poll(pollfds, 1, 0); // timeout 0: never blocks
-      return result > 0 && (pollfds.ref.revents & _pollin) != 0;
-    } finally {
-      pkg_ffi.calloc.free(pollfds);
+    final exited = _polledForExit(fd);
+    if (exited == null) {
+      return const Unobservable(UnobservableCause.pollFailed);
     }
+    final String fdinfo;
+    try {
+      fdinfo = File('/proc/self/fdinfo/$fd').readAsStringSync();
+    } on FileSystemException {
+      return const Unobservable(UnobservableCause.fdinfoUnreadable);
+    }
+    return peerStateFromKernel(exited: exited, fdinfo: fdinfo);
   }
 
-  Future<int?> _pidFromFdinfo(int fd) async {
+  /// Whether `poll` sets `POLLIN` on the pidfd (the process has exited),
+  /// or null if `poll` failed on every attempt. Even with a zero timeout,
+  /// `poll` fails with `EINTR` when a signal (a `SIGCHLD`, say) is pending
+  /// and the pidfd isn't ready, so a failure is retried. Every failure is
+  /// retried alike, since Dart can't read errno reliably across an FFI
+  /// call; one that persists makes [state] [Unobservable].
+  bool? _polledForExit(int fd) {
+    final pollfd = pkg_ffi.calloc<_Pollfd>();
     try {
-      for (final line in await File('/proc/self/fdinfo/$fd').readAsLines()) {
-        if (line.startsWith('Pid:')) {
-          final pid = int.tryParse(line.substring(4).trim());
-          return pid == null || pid < 0 ? null : pid;
+      for (var attempt = 0; attempt < _pollAttempts; attempt++) {
+        pollfd.ref
+          ..fd = fd
+          ..events = _pollin
+          ..revents = 0;
+        final result = _poll(pollfd, 1, 0);
+        if (result >= 0) {
+          return result > 0 && (pollfd.ref.revents & _pollin) != 0;
         }
       }
-    } on FileSystemException {
       return null;
+    } finally {
+      pkg_ffi.calloc.free(pollfd);
     }
-    return null;
   }
 
   /// Closes the underlying fd. Calling this more than once, or after the

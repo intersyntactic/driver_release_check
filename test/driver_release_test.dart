@@ -1,8 +1,22 @@
 import 'dart:convert';
+import 'dart:ffi' show Abi;
 import 'dart:io';
 
 import 'package:is_driver_release_check/is_driver_release_check.dart';
+import 'package:is_driver_release_check/src/peer_state.dart'
+    show peerStateFromKernel;
 import 'package:test/test.dart';
+
+Matcher _running(int pid) =>
+    isA<Running>().having((running) => running.pid, 'pid', pid);
+
+/// Skips only off Linux, never on an unsupported Linux: there these tests
+/// fail, so a broken [Pidfd.isSupported] can't quietly turn them into skips.
+bool _skipOffLinux() {
+  if (Platform.isLinux) return false;
+  markTestSkipped('Pidfd is Linux-only');
+  return true;
+}
 
 void main() {
   group('CommitSha.parse', () {
@@ -97,6 +111,66 @@ void main() {
     test('false off Linux', () {
       if (!Platform.isLinux) expect(Pidfd.isSupported, isFalse);
     });
+    test('true on linux_x64, the CI runner', () {
+      if (Abi.current() == Abi.linuxX64) expect(Pidfd.isSupported, isTrue);
+    });
+  });
+
+  group('peerStateFromKernel', () {
+    String fdinfo(String pidLine) =>
+        'pos:\t0\nflags:\t02000002\nmnt_id:\t15\nino:\t1234\n'
+        '$pidLine\nNSpid:\t42\n';
+
+    test('Running(pid) for a positive pid without POLLIN', () {
+      expect(
+        peerStateFromKernel(exited: false, fdinfo: fdinfo('Pid:\t42')),
+        _running(42),
+      );
+    });
+    test('Exited for a positive pid with POLLIN (a zombie)', () {
+      expect(
+        peerStateFromKernel(exited: true, fdinfo: fdinfo('Pid:\t42')),
+        isA<Exited>(),
+      );
+    });
+    test('Reaped only for Pid -1 with POLLIN', () {
+      expect(
+        peerStateFromKernel(exited: true, fdinfo: fdinfo('Pid:\t-1')),
+        isA<Reaped>(),
+      );
+    });
+    test('Pid -1 without POLLIN is inconsistent, never Reaped', () {
+      expect(
+        peerStateFromKernel(exited: false, fdinfo: fdinfo('Pid:\t-1')),
+        const Unobservable(UnobservableCause.inconsistentReadings),
+      );
+    });
+    test('Pid 0 is outside this pid namespace, never Reaped', () {
+      for (final exited in [false, true]) {
+        expect(
+          peerStateFromKernel(exited: exited, fdinfo: fdinfo('Pid:\t0')),
+          const Unobservable(UnobservableCause.outsidePidNamespace),
+        );
+      }
+    });
+    test('a missing or unparseable Pid line is never Reaped', () {
+      for (final exited in [false, true]) {
+        expect(
+          peerStateFromKernel(exited: exited, fdinfo: fdinfo('')),
+          const Unobservable(UnobservableCause.pidLineMissing),
+        );
+        expect(
+          peerStateFromKernel(exited: exited, fdinfo: fdinfo('Pid:\tx')),
+          const Unobservable(UnobservableCause.pidLineMissing),
+        );
+      }
+    });
+    test('a negative pid other than -1 is inconsistent', () {
+      expect(
+        peerStateFromKernel(exited: true, fdinfo: fdinfo('Pid:\t-2')),
+        const Unobservable(UnobservableCause.inconsistentReadings),
+      );
+    });
   });
 
   group('driverReleaseOf, over a real Unix domain socket', () {
@@ -118,7 +192,7 @@ void main() {
           client.destroy();
           await server.close();
         });
-        final read = await driverReleaseOf(client);
+        final read = driverReleaseOf(client);
         if (!Platform.isLinux) {
           expect(read, isA<Unsupported>());
           return;
@@ -129,116 +203,110 @@ void main() {
   });
 
   group('Pidfd lifecycle, against a real child process (Linux only)', () {
-    test(
-      'Running(childPid) while alive; strictly Exited (a real zombie, '
-      'never Reaped) once killed while its parent is still alive and '
-      'never reaps it; Reaped only once that parent is gone too',
-      () async {
-        if (!Platform.isLinux || !Pidfd.isSupported) {
-          markTestSkipped('Pidfd is Linux-only; see Pidfd.isSupported');
-          return;
-        }
-        final directory = await Directory.systemTemp.createTemp(
-          'driver_release_test',
+    test('Running(childPid) while alive; strictly Exited (a real zombie, '
+        'never Reaped) once killed while its parent is still alive and '
+        'never reaps it; Reaped only once that parent is gone too', () async {
+      if (_skipOffLinux()) return;
+      final directory = await Directory.systemTemp.createTemp(
+        'driver_release_test',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final address = InternetAddress(
+        '${directory.path}/socket',
+        type: InternetAddressType.unix,
+      );
+      final server = await ServerSocket.bind(address, 0);
+      addTearDown(() => server.close());
+
+      // Dart's own process manager reaps a direct child on SIGCHLD
+      // whether or not anything awaits its exitCode, so a direct
+      // `Process.start` child can never be observed as a zombie — the
+      // reap always wins the race. `sh` backgrounds the real peer, then
+      // execs into `sleep`, which never calls wait() on anything it
+      // didn't start waiting for: once the peer is killed, it stays a
+      // zombie under `sleep` until `sleep` itself is killed.
+      // The socket path goes in as $1, never into the script text, so a
+      // space or shell metacharacter in TMPDIR stays part of the path.
+      final shell = await Process.start('sh', [
+        '-c',
+        r'dart run test/_pidfd_child.dart "$1" & exec sleep 60',
+        'sh',
+        address.address,
+      ]);
+      addTearDown(() => shell.kill(ProcessSignal.sigkill));
+
+      final childLines = shell.stdout
+          .transform(const SystemEncoding().decoder)
+          .transform(const LineSplitter());
+      final childPid = int.parse(await childLines.first);
+
+      final peer = await server.first;
+      addTearDown(() => peer.destroy());
+      final opened = Pidfd.ofSocket(peer);
+      if (opened is! PeerPidfdOpened) fail('ofSocket gave $opened');
+      final pidfd = opened.pidfd;
+      addTearDown(pidfd.close);
+
+      expect(pidfd.state(), _running(childPid));
+
+      Process.killPid(childPid, ProcessSignal.sigkill);
+
+      // sleep is still alive and never reaps its background job, so
+      // this must land on Exited and stay there — never Reaped, which
+      // would mean POLLIN handling is lying about who reaped it.
+      PeerState state = pidfd.state();
+      final exitedDeadline = DateTime.now().add(const Duration(seconds: 5));
+      while (DateTime.now().isBefore(exitedDeadline)) {
+        state = pidfd.state();
+        if (state is Exited) break;
+        expect(
+          state,
+          isNot(isA<Reaped>()),
+          reason: 'sleep never reaps; this pid cannot be gone-for-good yet',
         );
-        addTearDown(() => directory.delete(recursive: true));
-        final address = InternetAddress(
-          '${directory.path}/socket',
-          type: InternetAddressType.unix,
-        );
-        final server = await ServerSocket.bind(address, 0);
-        addTearDown(() => server.close());
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      expect(state, isA<Exited>());
 
-        // Dart's own process manager reaps a direct child on SIGCHLD
-        // whether or not anything awaits its exitCode, so a direct
-        // `Process.start` child can never be observed as a zombie — the
-        // reap always wins the race. `sh` backgrounds the real peer, then
-        // execs into `sleep`, which never calls wait() on anything it
-        // didn't start waiting for: once the peer is killed, it stays a
-        // zombie under `sleep` until `sleep` itself is killed.
-        final shell = await Process.start('sh', [
-          '-c',
-          'dart run test/_pidfd_child.dart ${address.address} & '
-              'exec sleep 60',
-        ]);
-        addTearDown(() => shell.kill(ProcessSignal.sigkill));
+      // Kill sleep too: the zombie is orphaned and reparented to
+      // whichever subreaper (ultimately init) reaps stray children,
+      // which should happen promptly.
+      shell.kill(ProcessSignal.sigkill);
+      await shell.exitCode;
 
-        final childLines = shell.stdout
-            .transform(const SystemEncoding().decoder)
-            .transform(const LineSplitter());
-        final childPid = int.parse(await childLines.first);
+      PeerState finalState = state;
+      final reapedDeadline = DateTime.now().add(const Duration(seconds: 5));
+      while (DateTime.now().isBefore(reapedDeadline)) {
+        finalState = pidfd.state();
+        if (finalState is Reaped) break;
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      expect(finalState, isA<Reaped>());
+    });
 
-        final peer = await server.first;
-        addTearDown(() => peer.destroy());
-        final pidfd = Pidfd.ofSocket(peer);
-        expect(pidfd, isNotNull);
-        addTearDown(() => pidfd!.close());
-
-        expect(await pidfd!.state(), Running(childPid));
-
-        Process.killPid(childPid, ProcessSignal.sigkill);
-
-        // sleep is still alive and never reaps its background job, so
-        // this must land on Exited and stay there — never Reaped, which
-        // would mean POLLIN handling is lying about who reaped it.
-        PeerState state = const Running(-1);
-        final exitedDeadline = DateTime.now().add(const Duration(seconds: 5));
-        while (DateTime.now().isBefore(exitedDeadline)) {
-          state = await pidfd.state();
-          if (state is Exited) break;
-          expect(
-            state,
-            isNot(isA<Reaped>()),
-            reason: 'sleep never reaps; this pid cannot be gone-for-good yet',
-          );
-          await Future<void>.delayed(const Duration(milliseconds: 5));
-        }
-        expect(state, isA<Exited>());
-
-        // Kill sleep too: the zombie is orphaned and reparented to
-        // whichever subreaper (ultimately init) reaps stray children,
-        // which should happen promptly.
-        shell.kill(ProcessSignal.sigkill);
-        await shell.exitCode;
-
-        PeerState finalState = state;
-        final reapedDeadline = DateTime.now().add(const Duration(seconds: 5));
-        while (DateTime.now().isBefore(reapedDeadline)) {
-          finalState = await pidfd.state();
-          if (finalState is Reaped) break;
-          await Future<void>.delayed(const Duration(milliseconds: 20));
-        }
-        expect(finalState, isA<Reaped>());
-      },
-    );
-
-    test(
-      'close() is idempotent, and every method throws StateError '
-      'after close',
-      () async {
-        if (!Platform.isLinux || !Pidfd.isSupported) {
-          markTestSkipped('Pidfd is Linux-only; see Pidfd.isSupported');
-          return;
-        }
-        final directory = await Directory.systemTemp.createTemp(
-          'driver_release_test',
-        );
-        addTearDown(() => directory.delete(recursive: true));
-        final address = InternetAddress(
-          '${directory.path}/socket',
-          type: InternetAddressType.unix,
-        );
-        final server = await ServerSocket.bind(address, 0);
-        final client = await Socket.connect(address, 0);
-        addTearDown(() async {
-          client.destroy();
-          await server.close();
-        });
-        final pidfd = Pidfd.ofSocket(client)!;
-        pidfd.close();
-        pidfd.close(); // idempotent: must not throw
-        await expectLater(pidfd.state(), throwsStateError);
-      },
-    );
+    test('close() is idempotent, and every method throws StateError '
+        'after close', () async {
+      if (_skipOffLinux()) return;
+      final directory = await Directory.systemTemp.createTemp(
+        'driver_release_test',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final address = InternetAddress(
+        '${directory.path}/socket',
+        type: InternetAddressType.unix,
+      );
+      final server = await ServerSocket.bind(address, 0);
+      final client = await Socket.connect(address, 0);
+      addTearDown(() async {
+        client.destroy();
+        await server.close();
+      });
+      final opened = Pidfd.ofSocket(client);
+      if (opened is! PeerPidfdOpened) fail('ofSocket gave $opened');
+      final pidfd = opened.pidfd;
+      pidfd.close();
+      pidfd.close(); // idempotent: must not throw
+      expect(pidfd.state, throwsStateError);
+    });
   });
 }

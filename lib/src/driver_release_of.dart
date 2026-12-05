@@ -1,17 +1,12 @@
 import 'dart:io';
 
 import 'driver_release.dart';
+import 'peer_state.dart';
 import 'pidfd.dart';
 
 /// What reading a driver's release off a connected socket found:
-/// [ReleaseRead] on success, or one of three distinct reasons it wasn't —
-/// never merged into a single null, which couldn't tell "this machine
-/// can't check" ([Unsupported]) apart from "checked, and the peer or its
-/// cgroup wasn't readable" ([PeerGone]) or "checked, and the peer's
-/// cgroup isn't shaped like a per-release slice at all" ([NotAReleaseSlice]).
-/// A caller refuses in all three non-[ReleaseRead] cases, but a logbook
-/// wanting to tell a misconfigured machine apart from a gone peer reads
-/// which one it got.
+/// [ReleaseRead] on success, or one of four reasons it wasn't. A caller
+/// refuses on every one of the four; which one it got is for the log.
 sealed class DriverReleaseRead {
   const DriverReleaseRead();
 }
@@ -21,54 +16,78 @@ final class ReleaseRead extends DriverReleaseRead {
   final DriverRelease release;
 }
 
-/// This machine can't check at all: off Linux, or on a Linux architecture
-/// [Pidfd.isSupported] hasn't been verified against.
+/// This machine can't check at all: off Linux, on an ABI
+/// [Pidfd.isSupported] hasn't been checked against, or on a kernel without
+/// `SO_PEERPIDFD`.
 final class Unsupported extends DriverReleaseRead {
   const Unsupported();
 }
 
-/// Checked, and failed: the peer's pidfd couldn't be read, the peer had
-/// already exited or been reaped by the time its cgroup was checked, or
-/// it exited between the cgroup read and the pidfd re-check (the TOCTOU
-/// guard — the pid could have been recycled for something else in that
-/// window).
+/// Checked, and the peer is gone: its pidfd couldn't be opened, it had
+/// exited or been reaped, or it exited between the cgroup read and the
+/// re-check that follows it (when its pid may already name something
+/// else).
 final class PeerGone extends DriverReleaseRead {
   const PeerGone();
 }
 
-/// Checked, read a cgroup, but it isn't shaped like a per-release slice —
-/// a process not started that way, not a parsing failure to retry.
+/// Checked, but the kernel's answer couldn't be read: the pidfd's state
+/// was [Unobservable], or the peer was still running but its cgroup file
+/// couldn't be read. Not evidence the peer is gone.
+final class PeerUnobservable extends DriverReleaseRead {
+  const PeerUnobservable();
+}
+
+/// Checked, read the cgroup of a peer still running after the read, but
+/// it isn't shaped like a per-release slice: a process not started that
+/// way, not a parsing failure to retry.
 final class NotAReleaseSlice extends DriverReleaseRead {
   const NotAReleaseSlice();
 }
 
 /// The release of whoever is on the other end of [socket], read from its
-/// cgroup via `SO_PEERPIDFD`.
-Future<DriverReleaseRead> driverReleaseOf(Socket socket) async {
-  if (!Pidfd.isSupported) return const Unsupported();
-  final pidfd = Pidfd.ofSocket(socket);
-  if (pidfd == null) return const PeerGone();
-  try {
-    final pid = switch (await pidfd.state()) {
-      Running(:final pid) => pid,
-      Exited() || Reaped() => null,
-    };
-    if (pid == null) return const PeerGone();
-    final DriverRelease? release;
-    try {
-      final cgroup = await File('/proc/$pid/cgroup').readAsString();
-      release = DriverRelease.parse(cgroup);
-    } on FileSystemException {
+/// cgroup via `SO_PEERPIDFD`. Synchronous, like [Pidfd.state], so the
+/// pidfd stays open and unshared between its reads.
+DriverReleaseRead driverReleaseOf(Socket socket) {
+  final Pidfd pidfd;
+  switch (Pidfd.ofSocket(socket)) {
+    case PeerPidfdUnsupported():
+      return const Unsupported();
+    case PeerPidfdUnreadable():
       return const PeerGone();
+    case PeerPidfdOpened(pidfd: final opened):
+      pidfd = opened;
+  }
+  try {
+    final int pid;
+    switch (pidfd.state()) {
+      case Running(pid: final running):
+        pid = running;
+      case Exited() || Reaped():
+        return const PeerGone();
+      case Unobservable():
+        return const PeerUnobservable();
     }
-    if (release == null) return const NotAReleaseSlice();
-    // TOCTOU guard: the peer could have exited and its pid been recycled
-    // between the cgroup read above and here.
-    final still = switch (await pidfd.state()) {
-      Running(pid: final p) => p == pid,
-      Exited() || Reaped() => false,
-    };
-    return still ? ReleaseRead(release) : const PeerGone();
+    String? cgroup;
+    try {
+      cgroup = File('/proc/$pid/cgroup').readAsStringSync();
+    } on FileSystemException {
+      cgroup = null;
+    }
+    // Nothing read above counts until the pidfd confirms the same process
+    // still holds that pid: it could have exited, and the pid been reused,
+    // in between.
+    switch (pidfd.state()) {
+      case Running(pid: final still) when still == pid:
+        break;
+      case Running() || Exited() || Reaped():
+        return const PeerGone();
+      case Unobservable():
+        return const PeerUnobservable();
+    }
+    if (cgroup == null) return const PeerUnobservable();
+    final release = DriverRelease.parse(cgroup);
+    return release == null ? const NotAReleaseSlice() : ReleaseRead(release);
   } finally {
     pidfd.close();
   }

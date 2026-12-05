@@ -11,21 +11,32 @@ primitives found six real defects, all fixed here:
 - Breaking: liveness comes from `poll`'s own `POLLIN` on the pidfd, not
   from `/proc/self/fdinfo`'s `Pid:` line alone — that line still names
   the real pid for a zombie (exited, not yet reaped), so reading it
-  without polling read a zombie as alive. `Pidfd.state()` returns a
-  sealed `PeerState`: `Running(pid)`, `Exited()` (a zombie), or
-  `Reaped()`.
+  without polling read a zombie as alive. `Pidfd.state()` is synchronous
+  and returns a sealed `PeerState`: `Running(pid)`, `Exited()` (a
+  zombie), `Reaped()` (only for `Pid: -1` after `POLLIN`), or
+  `Unobservable(cause)` for a failed `poll` or fdinfo read, `Pid: 0` (a
+  process outside this pid namespace), a missing `Pid:` line, or readings
+  that disagree. None of those is ever read as a death. `Running`'s
+  constructor is private, so it always holds a positive pid.
+- Breaking: `Pidfd.ofSocket` returns a sealed `PeerPidfd`:
+  `PeerPidfdOpened(pidfd)`, `PeerPidfdUnsupported()` (`isSupported` is
+  false, or the kernel answers `ENOPROTOOPT`), or
+  `PeerPidfdUnreadable(error)`. It checks `isSupported` itself, and a
+  failed `getsockopt`'s `OSError` no longer escapes as an exception.
 - Fixed: a reaped process's `Pid:` line reads `-1`, which
   `int.tryParse` happily parsed as a real (negative) pid instead of
   "gone" — `pidOfPidfd` (now folded into `Pidfd.state()`) silently
   relied on the following `/proc/-1/cgroup` read failing instead of
   checking for this directly.
-- Breaking: `driverReleaseOf` returns a sealed `DriverReleaseRead` —
-  `ReleaseRead(release)`, `Unsupported` (can't check: off Linux, or an
-  architecture `Pidfd.isSupported` hasn't verified `SO_PEERPIDFD`'s
-  value against), `PeerGone` (checked, and the peer or its cgroup
-  wasn't readable), or `NotAReleaseSlice` (checked, read a cgroup, but
-  it isn't shaped like a per-release slice) — not a single null
-  merging "couldn't check" with "checked and failed".
+- Breaking: `driverReleaseOf` is synchronous and returns a sealed
+  `DriverReleaseRead`: `ReleaseRead(release)`, `Unsupported` (off Linux,
+  an architecture `Pidfd.isSupported` hasn't verified `SO_PEERPIDFD`'s
+  value against, or a kernel without it), `PeerGone`, `PeerUnobservable`
+  (the peer's state or cgroup couldn't be read), or `NotAReleaseSlice`.
+  Not a single null merging "couldn't check" with "checked and failed".
+  A caller refuses on every case but `ReleaseRead`. The pidfd is
+  re-checked before the cgroup read is classified, so a peer whose pid
+  was recycled comes out `PeerGone`, never `NotAReleaseSlice`.
 - Breaking: `sha`, `digest` and `unit` are typed (`CommitSha`,
   `ConfigDigest`, `UnitName`), not plain `String`s that could be passed
   for each other.
@@ -36,7 +47,10 @@ primitives found six real defects, all fixed here:
   killed and asserts the final state is `Reaped`, reporting any zombie
   window along the way as `Exited`; a `close()` idempotency and
   post-close `StateError` test. The old tests asserted `isNull` in both
-  branches of an `if/else`, so they could never fail.
+  branches of an `if/else`, so they could never fail. The Linux-only
+  tests fail rather than skip on Linux, `isSupported` is asserted true on
+  the linux_x64 runner, and fdinfo's `Pid:` cases (`-1`, `0`, missing)
+  are unit-tested on every platform.
 
 ## 0.2.0
 
