@@ -55,6 +55,16 @@ void main() {
     test('null for a cgroup with no per-version slice line', () {
       expect(DriverVersion.parse('0::/user.slice/user-1000.slice\n'), isNull);
     });
+
+    test('null for a system-release_ slice', () {
+      expect(
+        DriverVersion.parse(
+          '0::/system.slice/system-release_'
+          '${'a' * 40}_${'b' * 12}.slice/intersyntactic-file-driver.service\n',
+        ),
+        isNull,
+      );
+    });
   });
 
   group('DriverVersion.parseExpected', () {

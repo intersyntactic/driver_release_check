@@ -65,6 +65,7 @@ void main() {
         'zzzzzweb-request\nversion $id\n',
         'pool web-request\nzzzzzzzz$id\n',
         'pool wéb-request\nversion $id\n',
+        'pool web-request\nrelease $id\n',
       ]) {
         expect(
           DriverVersionExpectedBody.parse(bytes(bad)),
