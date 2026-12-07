@@ -1,3 +1,21 @@
+## 0.4.0
+
+- Renamed from `is_driver_release_check`: "release" also meant a pubspec
+  release, so the commit-and-config identity is now a version.
+  `DriverRelease` → `DriverVersion`, `DriverReleaseRead` →
+  `DriverVersionRead`, `ReleaseRead(release)` → `VersionRead(version)`,
+  `NotAReleaseSlice` → `NotAVersionSlice`, `driverReleaseOf` →
+  `driverVersionOf`, `DriverReleaseExpectedBody` →
+  `DriverVersionExpectedBody` (field `version`).
+- The cgroup slice read is now `system-version_<sha>_<digest>.slice`; a
+  driver still in a `system-release_…` slice reads as `NotAVersionSlice`.
+- The expected body is `driver <name>` and `version <sha>-<digest>`, for
+  the logbook's `driver-version-expected` entry, and its field `pool` is
+  `driver`. A `pool <name>` first line is refused.
+- `is_logbook_format` moves to `^0.5.0`, which names that entry and calls
+  a pool a driver. Only `DriverName` (formerly `DriverPoolName`) is used
+  from it.
+
 ## 0.3.2
 
 - `is_logbook_format` moves to `^0.3.0`. Only `DriverPoolName` is used

@@ -1,20 +1,20 @@
-name: is_driver_release_check
+name: is_driver_version_check
 description: >-
-  Which release (commit sha, config digest, systemd unit) a connected driver
+  Which version (commit sha, config digest, systemd unit) a connected driver
   is actually running, read from the kernel's cgroup rather than trusted from
   the driver's own say-so, and whether it matches what's expected; plus the
-  logbook's take and driver-release-expected entry bodies. Shared by the
-  airlock, which dials a driver's socket, and the logbook, which takes a pool
-  member's own connection.
-version: 0.3.2
-repository: https://github.com/intersyntactic/driver_release_check
+  logbook's take and driver-version-expected entry bodies. Shared by the
+  airlock, which dials a driver's socket, and the logbook, which takes a driver
+  process's own connection.
+version: 0.4.0
+repository: https://github.com/intersyntactic/driver_version_check
 
 environment:
   sdk: ^3.13.0
 
 dependencies:
   ffi: ^2.2.0
-  is_logbook_format: ^0.3.0
+  is_logbook_format: ^0.5.0
   is_unix_socket_user_check: ^0.2.1
 
 dev_dependencies:

@@ -1,32 +1,32 @@
 import 'dart:io';
 
-import 'driver_release.dart';
+import 'driver_version.dart';
 import 'peer_state.dart';
 import 'pidfd.dart';
 
-/// What reading a driver's release off a connected socket found:
-/// [ReleaseRead] on success, or one of four reasons it wasn't. A caller
+/// What reading a driver's version off a connected socket found:
+/// [VersionRead] on success, or one of four reasons it wasn't. A caller
 /// refuses on every one of the four; which one it got is for the log.
-sealed class DriverReleaseRead {
-  const DriverReleaseRead();
+sealed class DriverVersionRead {
+  const DriverVersionRead();
 }
 
-final class ReleaseRead extends DriverReleaseRead {
-  const ReleaseRead(this.release);
-  final DriverRelease release;
+final class VersionRead extends DriverVersionRead {
+  const VersionRead(this.version);
+  final DriverVersion version;
 }
 
 /// This machine can't check at all: off Linux, on an ABI
 /// [Pidfd.isSupported] hasn't been checked against, or on a kernel without
 /// `SO_PEERPIDFD`.
-final class Unsupported extends DriverReleaseRead {
+final class Unsupported extends DriverVersionRead {
   const Unsupported();
 }
 
 /// Checked, and the peer's opened pidfd says it is gone: it had exited or
 /// been reaped, or it exited between the cgroup read and the re-check that
 /// follows it (when its pid may already name something else).
-final class PeerGone extends DriverReleaseRead {
+final class PeerGone extends DriverVersionRead {
   const PeerGone();
 }
 
@@ -34,21 +34,21 @@ final class PeerGone extends DriverReleaseRead {
 /// couldn't be opened (the fd table full, no peer credentials, and so on),
 /// its state was [Unobservable], or it was still running but its cgroup
 /// file couldn't be read. Not evidence the peer is gone.
-final class PeerUnobservable extends DriverReleaseRead {
+final class PeerUnobservable extends DriverVersionRead {
   const PeerUnobservable();
 }
 
 /// Checked, read the cgroup of a peer still running after the read, but
-/// it isn't shaped like a per-release slice: a process not started that
+/// it isn't shaped like a per-version slice: a process not started that
 /// way, not a parsing failure to retry.
-final class NotAReleaseSlice extends DriverReleaseRead {
-  const NotAReleaseSlice();
+final class NotAVersionSlice extends DriverVersionRead {
+  const NotAVersionSlice();
 }
 
-/// The release of whoever is on the other end of [socket], read from its
+/// The version of whoever is on the other end of [socket], read from its
 /// cgroup via `SO_PEERPIDFD`. Synchronous, like [Pidfd.state], so the
 /// pidfd stays open and unshared between its reads.
-DriverReleaseRead driverReleaseOf(Socket socket) {
+DriverVersionRead driverVersionOf(Socket socket) {
   final Pidfd pidfd;
   switch (Pidfd.ofSocket(socket)) {
     case PeerPidfdUnsupported():
@@ -86,8 +86,8 @@ DriverReleaseRead driverReleaseOf(Socket socket) {
         return const PeerUnobservable();
     }
     if (cgroup == null) return const PeerUnobservable();
-    final release = DriverRelease.parse(cgroup);
-    return release == null ? const NotAReleaseSlice() : ReleaseRead(release);
+    final version = DriverVersion.parse(cgroup);
+    return version == null ? const NotAVersionSlice() : VersionRead(version);
   } finally {
     pidfd.close();
   }
