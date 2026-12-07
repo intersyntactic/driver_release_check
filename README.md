@@ -14,11 +14,12 @@ caller can require both.
 import 'dart:io';
 import 'package:is_driver_version_check/is_driver_version_check.dart';
 
+// Only when a version is expected: with none configured, don't check at all.
 switch (driverVersionOf(socket)) {
-  case VersionRead(version: final version):
-    if (expected != null && !version.matches(expected)) {
-      // refuse: the peer is not running the version we expect
-    }
+  case VersionRead(version: final version) when version.matches(expected):
+    // accept
+  case VersionRead():
+    // refuse: the peer is not running the version we expect
   case Unsupported():
   case PeerGone():
   case PeerUnobservable():
@@ -28,8 +29,9 @@ switch (driverVersionOf(socket)) {
 ```
 
 `DriverVersion` itself is a pure value — no `dart:io`, no socket type in
-its API — so a reader that only decodes or compares a version (such as
-the `driver-version-expected` body below) needs no socket-reading code. `sha`, `digest` and `unit` are
+its API — so decoding or comparing one (as the `driver-version-expected`
+body below does) never touches a socket, though the package as a whole
+still depends on `dart:io` and `ffi`. `sha`, `digest` and `unit` are
 their own types (`CommitSha`, `ConfigDigest`, `UnitName`), not plain
 `String`s that could be passed for each other.
 
