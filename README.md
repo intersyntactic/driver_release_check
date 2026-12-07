@@ -74,7 +74,7 @@ nonce 0123456789abcdef0123456789abcdef
 ```
 
 ```
-pool web-request
+driver web-request
 version <40-hex sha>-<12-hex digest>
 ```
 
@@ -86,4 +86,4 @@ a unit.
 Shared by [intersyntactic/airlock](https://github.com/intersyntactic/airlock),
 which checks a driver's version before dialling it, and
 [intersyntactic/logbook](https://github.com/intersyntactic/logbook), which
-checks a pool member's version before taking its connection.
+checks a driver process's version before taking its connection.

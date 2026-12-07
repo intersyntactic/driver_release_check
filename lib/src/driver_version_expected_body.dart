@@ -7,52 +7,55 @@ import 'body_lines.dart';
 import 'driver_version.dart';
 
 /// The body of the logbook's `driver-version-expected` entry:
-/// `pool <name>` and `version <sha>-<digest>`, and nothing else.
+/// `driver <name>` and `version <sha>-<digest>`, and nothing else.
 final class DriverVersionExpectedBody {
   /// Drops [version]'s unit, which the wire can't carry, so a body always
   /// equals what it parses back as.
-  DriverVersionExpectedBody(this.pool, DriverVersion version)
+  DriverVersionExpectedBody(this.driver, DriverVersion version)
     : version = version.withoutUnit;
 
-  final DriverPoolName pool;
+  final DriverName driver;
 
-  /// The version the pool's drivers must run; never has a unit.
+  /// The version the driver's processes must run; never has a unit.
   final DriverVersion version;
 
-  static const _pool = 'pool ';
+  static const _driver = 'driver ';
   static const _version = 'version ';
 
   /// [body] read back; null unless it is exactly the two lines.
   static DriverVersionExpectedBody? parse(Uint8List body) {
-    final (poolLine, afterPool) = firstLine(body);
-    final (versionLine, afterVersion) = firstLine(afterPool);
-    if (poolLine == null ||
+    final (driverLine, afterDriver) = firstLine(body);
+    final (versionLine, afterVersion) = firstLine(afterDriver);
+    if (driverLine == null ||
         versionLine == null ||
         afterVersion.isNotEmpty ||
-        !poolLine.startsWith(_pool) ||
+        !driverLine.startsWith(_driver) ||
         !versionLine.startsWith(_version)) {
       return null;
     }
     return switch ((
-      DriverPoolName.parse(poolLine.substring(_pool.length)),
+      DriverName.parse(driverLine.substring(_driver.length)),
       DriverVersion.parseExpected(versionLine.substring(_version.length)),
     )) {
-      (final pool?, final version?) => DriverVersionExpectedBody(pool, version),
+      (final driver?, final version?) => DriverVersionExpectedBody(
+        driver,
+        version,
+      ),
       _ => null,
     };
   }
 
   Uint8List encode() => ascii.encode(
-    '$_pool${pool.name}\n'
+    '$_driver${driver.name}\n'
     '$_version${version.sha.value}-${version.digest.value}\n',
   );
 
   @override
   bool operator ==(Object other) =>
       other is DriverVersionExpectedBody &&
-      other.pool == pool &&
+      other.driver == driver &&
       other.version == version;
 
   @override
-  int get hashCode => Object.hash(pool, version);
+  int get hashCode => Object.hash(driver, version);
 }

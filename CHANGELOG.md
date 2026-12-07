@@ -9,10 +9,12 @@
   `DriverVersionExpectedBody` (field `version`).
 - The cgroup slice read is now `system-version_<sha>_<digest>.slice`; a
   driver still in a `system-release_…` slice reads as `NotAVersionSlice`.
-- The expected body's second line is `version <sha>-<digest>`, for the
-  logbook's `driver-version-expected` entry.
-- `is_logbook_format` moves to `^0.4.0`, which names that entry. Only
-  `DriverPoolName` is used from it, and it is unchanged in 0.4.0.
+- The expected body is `driver <name>` and `version <sha>-<digest>`, for
+  the logbook's `driver-version-expected` entry, and its field `pool` is
+  `driver`. A `pool <name>` first line is refused.
+- `is_logbook_format` moves to `^0.5.0`, which names that entry and calls
+  a pool a driver. Only `DriverName` (formerly `DriverPoolName`) is used
+  from it.
 
 ## 0.3.2
 
