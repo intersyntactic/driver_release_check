@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:is_driver_release_check/is_driver_release_check.dart';
+import 'package:is_driver_version_check/is_driver_version_check.dart';
 import 'package:is_logbook_format/is_logbook_format.dart';
 import 'package:is_unix_socket_user_check/is_unix_socket_user_check.dart';
 import 'package:test/test.dart';
@@ -30,44 +30,44 @@ void main() {
     });
   });
 
-  group('DriverReleaseExpectedBody', () {
+  group('DriverVersionExpectedBody', () {
     final id = '${'a' * 40}-${'b' * 12}';
-    final release = DriverRelease.parseExpected(id)!;
+    final version = DriverVersion.parseExpected(id)!;
 
-    test('is exactly the pool and release lines, read back', () {
-      final body = DriverReleaseExpectedBody(pool, release).encode();
-      expect(utf8.decode(body), 'pool web-request\nrelease $id\n');
-      final read = DriverReleaseExpectedBody.parse(body)!;
-      expect(read, DriverReleaseExpectedBody(pool, release));
-      expect(read.hashCode, DriverReleaseExpectedBody(pool, release).hashCode);
-      expect(read.release.unit, isNull);
+    test('is exactly the pool and version lines, read back', () {
+      final body = DriverVersionExpectedBody(pool, version).encode();
+      expect(utf8.decode(body), 'pool web-request\nversion $id\n');
+      final read = DriverVersionExpectedBody.parse(body)!;
+      expect(read, DriverVersionExpectedBody(pool, version));
+      expect(read.hashCode, DriverVersionExpectedBody(pool, version).hashCode);
+      expect(read.version.unit, isNull);
     });
 
-    test('never writes a unit, even for a release read from a cgroup', () {
-      final observed = DriverRelease.parse(
-        '0::/system.slice/system-release_${'a' * 40}_${'b' * 12}.slice/'
+    test('never writes a unit, even for a version read from a cgroup', () {
+      final observed = DriverVersion.parse(
+        '0::/system.slice/system-version_${'a' * 40}_${'b' * 12}.slice/'
         'intersyntactic-web-request-driver.service',
       )!;
       expect(observed.unit, isNotNull);
-      final body = DriverReleaseExpectedBody(pool, observed);
-      expect(body.release.unit, isNull);
-      expect(utf8.decode(body.encode()), 'pool web-request\nrelease $id\n');
-      expect(DriverReleaseExpectedBody.parse(body.encode()), body);
+      final body = DriverVersionExpectedBody(pool, observed);
+      expect(body.version.unit, isNull);
+      expect(utf8.decode(body.encode()), 'pool web-request\nversion $id\n');
+      expect(DriverVersionExpectedBody.parse(body.encode()), body);
     });
 
-    test('refuses extra lines, a bad release and a bad pool', () {
+    test('refuses extra lines, a bad version and a bad pool', () {
       for (final bad in [
-        'pool web-request\nrelease $id\nmore\n',
-        'pool web-request\nrelease ${'a' * 40}\n',
-        'pool a b\nrelease $id\n',
-        'release $id\npool web-request\n',
-        'pool web-request\nrelease $id',
-        'zzzzzweb-request\nrelease $id\n',
+        'pool web-request\nversion $id\nmore\n',
+        'pool web-request\nversion ${'a' * 40}\n',
+        'pool a b\nversion $id\n',
+        'version $id\npool web-request\n',
+        'pool web-request\nversion $id',
+        'zzzzzweb-request\nversion $id\n',
         'pool web-request\nzzzzzzzz$id\n',
-        'pool wéb-request\nrelease $id\n',
+        'pool wéb-request\nversion $id\n',
       ]) {
         expect(
-          DriverReleaseExpectedBody.parse(bytes(bad)),
+          DriverVersionExpectedBody.parse(bytes(bad)),
           isNull,
           reason: bad,
         );

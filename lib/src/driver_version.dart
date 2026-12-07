@@ -1,5 +1,5 @@
-/// A git commit's own sha1, as named by `enspyrco/infra`'s per-release
-/// systemd slice and `scripts/lib/release_deploy.dart`: 40 lowercase hex
+/// A git commit's own sha1, as named by `intersyntactic/infra`'s
+/// per-version systemd slice and its `lib/release_deploy.dart`: 40 lowercase hex
 /// digits. Never confused with a [ConfigDigest] — both are hex strings,
 /// but of different lengths and meaning, so keeping them as plain
 /// `String`s would let one be passed where the other belongs.
@@ -23,7 +23,7 @@ final class CommitSha {
   String toString() => value;
 }
 
-/// The first 12 hex digits of a SHA-256 over a release's *config* (its
+/// The first 12 hex digits of a SHA-256 over a version's *config* (its
 /// systemd unit, env and secrets) — not a hash of the code, so the same
 /// [CommitSha] can carry a different [ConfigDigest] if deployed under a
 /// changed unit, user or secret.
@@ -73,38 +73,40 @@ final class UnitName {
 /// The commit and config identity of a driver process: [sha] names which
 /// code is running, [digest] names the config it's running under (see
 /// [ConfigDigest]'s own doc). [unit] is the systemd service name read off
-/// a live process's cgroup, or null for a release built by
+/// a live process's cgroup, or null for a version built by
 /// [parseExpected], which names no unit at all — never an empty string
 /// standing in for "none", which [toString] could not then read back as
 /// its own output.
 ///
+/// Not a pubspec version: no number, only which commit and config.
+///
 /// A pure value: no `dart:io`, no socket type, in its own public API —
-/// [driverReleaseOf] (this package's own `driver_release_of.dart`) is what
+/// [driverVersionOf] (this package's own `driver_version_of.dart`) is what
 /// reads one off a live connection; a reader that only needs to compare or
-/// decode a release depends on this file alone.
-final class DriverRelease {
-  const DriverRelease._(this.sha, this.digest, this.unit);
+/// decode a version depends on this file alone.
+final class DriverVersion {
+  const DriverVersion._(this.sha, this.digest, this.unit);
 
   final CommitSha sha;
   final ConfigDigest digest;
   final UnitName? unit;
 
   static final _shape = RegExp(
-    r'^0::/system\.slice/system-release_([0-9a-f]{40})_([0-9a-f]{12})\.slice/'
+    r'^0::/system\.slice/system-version_([0-9a-f]{40})_([0-9a-f]{12})\.slice/'
     r'intersyntactic-([a-z0-9-]+)\.service$',
   );
 
   /// Parses a `/proc/<pid>/cgroup` file's contents (the unified, `0::`,
-  /// hierarchy line) into the release it names, or null if no line is
-  /// shaped like a per-release slice at all — a process not started this
+  /// hierarchy line) into the version it names, or null if no line is
+  /// shaped like a per-version slice at all — a process not started this
   /// way, not this file's own format changing underfoot.
-  static DriverRelease? parse(String cgroupFileContents) {
+  static DriverVersion? parse(String cgroupFileContents) {
     for (final line in cgroupFileContents.split('\n')) {
       final match = _shape.firstMatch(line.trim());
       if (match != null) {
         // The outer regex already constrains each group to exactly the
         // shape its own type's parse checks again, so this can't fail.
-        return DriverRelease._(
+        return DriverVersion._(
           CommitSha.parse(match.group(1)!)!,
           ConfigDigest.parse(match.group(2)!)!,
           UnitName.parse(match.group(3)!)!,
@@ -116,16 +118,16 @@ final class DriverRelease {
 
   static final _expectedShape = RegExp(r'^([0-9a-f]{40})-([0-9a-f]{12})$');
 
-  /// Parses infra's own `releaseId(sha, digest)` format (`sha` followed by
-  /// the first 12 hex digits of `digest`, joined with a dash;
-  /// `enspyrco/infra` `scripts/lib/release_deploy.dart`):
-  /// what an env var names as the one release a driver is expected to be
-  /// running. Null if [releaseId] isn't shaped that way.
-  static DriverRelease? parseExpected(String releaseId) {
-    final match = _expectedShape.firstMatch(releaseId);
+  /// Parses infra's own id format (`sha` followed by the first 12 hex
+  /// digits of `digest`, joined with a dash; `intersyntactic/infra`
+  /// `lib/release_deploy.dart`): what an env var names as the one version
+  /// a driver is expected to be running. Null if [versionId] isn't shaped
+  /// that way.
+  static DriverVersion? parseExpected(String versionId) {
+    final match = _expectedShape.firstMatch(versionId);
     return match == null
         ? null
-        : DriverRelease._(
+        : DriverVersion._(
             CommitSha.parse(match.group(1)!)!,
             ConfigDigest.parse(match.group(2)!)!,
             null,
@@ -133,20 +135,20 @@ final class DriverRelease {
   }
 
   /// Whether [other] names the same sha and digest as this one. Never
-  /// compares [unit]: a release built by [parseExpected] carries no unit
+  /// compares [unit]: a version built by [parseExpected] carries no unit
   /// to compare.
-  bool matches(DriverRelease other) =>
+  bool matches(DriverVersion other) =>
       sha == other.sha && digest == other.digest;
 
-  /// This release with no [unit]: what [parseExpected] would read back.
-  DriverRelease get withoutUnit =>
-      unit == null ? this : DriverRelease._(sha, digest, null);
+  /// This version with no [unit]: what [parseExpected] would read back.
+  DriverVersion get withoutUnit =>
+      unit == null ? this : DriverVersion._(sha, digest, null);
 
   /// Equal when sha, digest and [unit] all are; [matches] is the comparison
   /// that ignores [unit].
   @override
   bool operator ==(Object other) =>
-      other is DriverRelease &&
+      other is DriverVersion &&
       other.sha == sha &&
       other.digest == digest &&
       other.unit == unit;

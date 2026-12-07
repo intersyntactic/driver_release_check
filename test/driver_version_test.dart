@@ -3,8 +3,8 @@ import 'dart:ffi' show Abi;
 import 'dart:io';
 import 'dart:isolate';
 
-import 'package:is_driver_release_check/is_driver_release_check.dart';
-import 'package:is_driver_release_check/src/peer_state.dart'
+import 'package:is_driver_version_check/is_driver_version_check.dart';
+import 'package:is_driver_version_check/src/peer_state.dart'
     show peerStateFromKernel;
 import 'package:test/test.dart';
 
@@ -40,53 +40,53 @@ void main() {
     });
   });
 
-  group('DriverRelease.parse', () {
-    test('reads sha, digest and unit from a per-release cgroup line', () {
-      final release = DriverRelease.parse(
-        '0::/system.slice/system-release_'
+  group('DriverVersion.parse', () {
+    test('reads sha, digest and unit from a per-version cgroup line', () {
+      final version = DriverVersion.parse(
+        '0::/system.slice/system-version_'
         '${'a' * 40}_${'b' * 12}.slice/intersyntactic-file-driver.service\n',
       );
-      expect(release, isNotNull);
-      expect(release!.sha, CommitSha.parse('a' * 40));
-      expect(release.digest, ConfigDigest.parse('b' * 12));
-      expect(release.unit, UnitName.parse('file-driver'));
+      expect(version, isNotNull);
+      expect(version!.sha, CommitSha.parse('a' * 40));
+      expect(version.digest, ConfigDigest.parse('b' * 12));
+      expect(version.unit, UnitName.parse('file-driver'));
     });
 
-    test('null for a cgroup with no per-release slice line', () {
-      expect(DriverRelease.parse('0::/user.slice/user-1000.slice\n'), isNull);
+    test('null for a cgroup with no per-version slice line', () {
+      expect(DriverVersion.parse('0::/user.slice/user-1000.slice\n'), isNull);
     });
   });
 
-  group('DriverRelease.parseExpected', () {
+  group('DriverVersion.parseExpected', () {
     test('reads sha and digest, with no unit', () {
-      final release = DriverRelease.parseExpected('${'c' * 40}-${'d' * 12}');
-      expect(release, isNotNull);
-      expect(release!.sha, CommitSha.parse('c' * 40));
-      expect(release.digest, ConfigDigest.parse('d' * 12));
-      expect(release.unit, isNull);
+      final version = DriverVersion.parseExpected('${'c' * 40}-${'d' * 12}');
+      expect(version, isNotNull);
+      expect(version!.sha, CommitSha.parse('c' * 40));
+      expect(version.digest, ConfigDigest.parse('d' * 12));
+      expect(version.unit, isNull);
     });
 
     test('null for a value not shaped sha-digest', () {
-      expect(DriverRelease.parseExpected('not-a-release'), isNull);
+      expect(DriverVersion.parseExpected('not-a-version'), isNull);
     });
   });
 
-  group('DriverRelease ==', () {
+  group('DriverVersion ==', () {
     final cgroup =
-        '0::/system.slice/system-release_${'a' * 40}_${'b' * 12}'
+        '0::/system.slice/system-version_${'a' * 40}_${'b' * 12}'
         '.slice/intersyntactic-file-driver.service\n';
 
     test('two parses of the same text are equal, with equal hashes', () {
-      final one = DriverRelease.parse(cgroup)!;
-      final two = DriverRelease.parse(cgroup)!;
+      final one = DriverVersion.parse(cgroup)!;
+      final two = DriverVersion.parse(cgroup)!;
       expect(one, two);
       expect(one.hashCode, two.hashCode);
       expect({one, two}, hasLength(1));
     });
 
     test('compares unit, unlike matches', () {
-      final withUnit = DriverRelease.parse(cgroup)!;
-      final withoutUnit = DriverRelease.parseExpected(
+      final withUnit = DriverVersion.parse(cgroup)!;
+      final withoutUnit = DriverVersion.parseExpected(
         '${'a' * 40}-${'b' * 12}',
       )!;
       expect(withUnit.matches(withoutUnit), isTrue);
@@ -94,21 +94,21 @@ void main() {
     });
   });
 
-  group('DriverRelease.matches', () {
+  group('DriverVersion.matches', () {
     test('true for the same sha and digest, regardless of unit', () {
-      final fromCgroup = DriverRelease.parse(
-        '0::/system.slice/system-release_'
+      final fromCgroup = DriverVersion.parse(
+        '0::/system.slice/system-version_'
         '${'a' * 40}_${'b' * 12}.slice/intersyntactic-file-driver.service\n',
       )!;
-      final expected = DriverRelease.parseExpected('${'a' * 40}-${'b' * 12}')!;
+      final expected = DriverVersion.parseExpected('${'a' * 40}-${'b' * 12}')!;
       expect(fromCgroup.matches(expected), isTrue);
       expect(expected.matches(fromCgroup), isTrue);
     });
 
     test('false when the sha or digest differs', () {
-      final one = DriverRelease.parseExpected('${'a' * 40}-${'b' * 12}')!;
-      final otherSha = DriverRelease.parseExpected('${'e' * 40}-${'b' * 12}')!;
-      final otherDigest = DriverRelease.parseExpected(
+      final one = DriverVersion.parseExpected('${'a' * 40}-${'b' * 12}')!;
+      final otherSha = DriverVersion.parseExpected('${'e' * 40}-${'b' * 12}')!;
+      final otherDigest = DriverVersion.parseExpected(
         '${'a' * 40}-${'f' * 12}',
       )!;
       expect(one.matches(otherSha), isFalse);
@@ -116,18 +116,18 @@ void main() {
     });
   });
 
-  group('DriverRelease.toString', () {
+  group('DriverVersion.toString', () {
     test('names the unit when it has one', () {
-      final release = DriverRelease.parse(
-        '0::/system.slice/system-release_'
+      final version = DriverVersion.parse(
+        '0::/system.slice/system-version_'
         '${'a' * 40}_${'b' * 12}.slice/intersyntactic-file-driver.service\n',
       )!;
-      expect(release.toString(), 'file-driver@${'a' * 40}-${'b' * 12}');
+      expect(version.toString(), 'file-driver@${'a' * 40}-${'b' * 12}');
     });
 
     test('omits the unit when it has none', () {
-      final release = DriverRelease.parseExpected('${'a' * 40}-${'b' * 12}')!;
-      expect(release.toString(), '${'a' * 40}-${'b' * 12}');
+      final version = DriverVersion.parseExpected('${'a' * 40}-${'b' * 12}')!;
+      expect(version.toString(), '${'a' * 40}-${'b' * 12}');
     });
   });
 
@@ -197,13 +197,13 @@ void main() {
     });
   });
 
-  group('driverReleaseOf, over a real Unix domain socket', () {
+  group('driverVersionOf, over a real Unix domain socket', () {
     test(
-      'Unsupported off Linux; NotAReleaseSlice for this test process\' '
-      'own cgroup on Linux (not a per-release slice under `dart test`)',
+      'Unsupported off Linux; NotAVersionSlice for this test process\' '
+      'own cgroup on Linux (not a per-version slice under `dart test`)',
       () async {
         final directory = await Directory.systemTemp.createTemp(
-          'driver_release_test',
+          'driver_version_test',
         );
         addTearDown(() => directory.delete(recursive: true));
         final address = InternetAddress(
@@ -216,12 +216,12 @@ void main() {
           client.destroy();
           await server.close();
         });
-        final read = driverReleaseOf(client);
+        final read = driverVersionOf(client);
         if (!Platform.isLinux) {
           expect(read, isA<Unsupported>());
           return;
         }
-        expect(read, isA<NotAReleaseSlice>());
+        expect(read, isA<NotAVersionSlice>());
       },
     );
   });
@@ -232,7 +232,7 @@ void main() {
         'never reaps it; Reaped only once that parent is gone too', () async {
       if (_skipOffLinux()) return;
       final directory = await Directory.systemTemp.createTemp(
-        'driver_release_test',
+        'driver_version_test',
       );
       addTearDown(() => directory.delete(recursive: true));
       final address = InternetAddress(
@@ -312,7 +312,7 @@ void main() {
         'after close', () async {
       if (_skipOffLinux()) return;
       final directory = await Directory.systemTemp.createTemp(
-        'driver_release_test',
+        'driver_version_test',
       );
       addTearDown(() => directory.delete(recursive: true));
       final address = InternetAddress(
@@ -338,7 +338,7 @@ void main() {
       () async {
         if (_skipOffLinux()) return;
         final directory = await Directory.systemTemp.createTemp(
-          'driver_release_test',
+          'driver_version_test',
         );
         addTearDown(() => directory.delete(recursive: true));
         final address = InternetAddress(
