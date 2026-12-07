@@ -11,6 +11,8 @@
   driver still in a `system-release_…` slice reads as `NotAVersionSlice`.
 - The expected body's second line is `version <sha>-<digest>`, for the
   logbook's `driver-version-expected` entry.
+- `is_logbook_format` moves to `^0.4.0`, which names that entry. Only
+  `DriverPoolName` is used from it, and it is unchanged in 0.4.0.
 
 ## 0.3.2
 
