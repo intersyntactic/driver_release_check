@@ -10,6 +10,13 @@ unreviewed unit; `DriverVersion` carries both the code identity (`sha`) and
 the config identity (`digest` — a hash over the unit, env and secrets) so a
 caller can require both.
 
+A version is read only from a cgroup shaped
+`0::/<P>.slice/<P>-version_<sha>_<digest>.slice/<unit>.service`, where `<P>`
+is `system` or `intersyntactic` and `<unit>` may be a template instance
+(`file-driver@suit-3`). Only PID 1 places services in those top-level
+slices; one deeper in the tree, which a user's own systemd could make, is
+never read as a version.
+
 ```dart
 import 'dart:io';
 import 'package:is_driver_version_check/is_driver_version_check.dart';
