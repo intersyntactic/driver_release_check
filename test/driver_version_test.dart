@@ -56,7 +56,7 @@ void main() {
     });
 
     test('reads a template instance under intersyntactic.slice', () {
-      // enspyr-syd's file-driver@suit-1, 8 Dec, with release_ as version_.
+      // A running suit unit's own line, with release_ renamed to version_.
       final version = DriverVersion.parse(
         '0::/intersyntactic.slice/intersyntactic-version_'
         'f10244e117b652508637b28b2dd557283e10b00f_d349bdda88bc.slice/'

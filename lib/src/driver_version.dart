@@ -76,9 +76,7 @@ final class UnitName {
 /// code is running, [digest] names the config it's running under (see
 /// [ConfigDigest]'s own doc). [unit] is the systemd service name read off
 /// a live process's cgroup, or null for a version built by
-/// [parseExpected], which names no unit at all — never an empty string
-/// standing in for "none", which [toString] could not then read back as
-/// its own output.
+/// [parseExpected], which names no unit at all.
 ///
 /// Not a pubspec version: no number, only which commit and config.
 ///
@@ -108,7 +106,9 @@ final class DriverVersion {
   /// way, not this file's own format changing underfoot. The slice is
   /// `system.slice/system-version_<sha>_<digest>.slice` or
   /// `intersyntactic.slice/intersyntactic-version_<sha>_<digest>.slice`,
-  /// and the unit directly inside it is a service.
+  /// and the unit directly inside it is a service. The path is relative to
+  /// the reader's cgroup namespace, so a reader must run in the host's root
+  /// cgroup namespace for `/system.slice` to mean the host's own.
   static DriverVersion? parse(String cgroupFileContents) {
     for (final line in cgroupFileContents.split('\n')) {
       final match = _shape.firstMatch(line.trim());
