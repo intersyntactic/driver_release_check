@@ -48,14 +48,16 @@ final class ConfigDigest {
   String toString() => value;
 }
 
-/// A systemd unit's own name (`intersyntactic-<name>.service`'s `<name>`),
-/// lowercase letters, digits and hyphens.
+/// A systemd service unit's whole name, as its cgroup leaf and a sender
+/// table write it: `<name>.service`, or `<name>@<instance>.service` for a
+/// template's instance, each part lowercase letters, digits and hyphens.
 final class UnitName {
   const UnitName._(this.value);
 
   final String value;
 
-  static final _shape = RegExp(r'^[a-z0-9-]+$');
+  static const _pattern = r'[a-z0-9-]+(?:@[a-z0-9-]+)?\.service';
+  static final _shape = RegExp('^$_pattern\$');
 
   static UnitName? parse(String value) =>
       _shape.hasMatch(value) ? UnitName._(value) : null;
@@ -74,9 +76,7 @@ final class UnitName {
 /// code is running, [digest] names the config it's running under (see
 /// [ConfigDigest]'s own doc). [unit] is the systemd service name read off
 /// a live process's cgroup, or null for a version built by
-/// [parseExpected], which names no unit at all — never an empty string
-/// standing in for "none", which [toString] could not then read back as
-/// its own output.
+/// [parseExpected], which names no unit at all.
 ///
 /// Not a pubspec version: no number, only which commit and config.
 ///
@@ -91,15 +91,24 @@ final class DriverVersion {
   final ConfigDigest digest;
   final UnitName? unit;
 
+  /// The version slice sits directly under one of the two top-level slices
+  /// only PID 1 places services in, and its stem names that parent (`\1`).
+  /// A slice anywhere deeper could be made by a user's own systemd.
   static final _shape = RegExp(
-    r'^0::/system\.slice/system-version_([0-9a-f]{40})_([0-9a-f]{12})\.slice/'
-    r'intersyntactic-([a-z0-9-]+)\.service$',
+    r'^0::/(system|intersyntactic)\.slice/'
+    r'\1-version_([0-9a-f]{40})_([0-9a-f]{12})\.slice/'
+    '(${UnitName._pattern})\$',
   );
 
   /// Parses a `/proc/<pid>/cgroup` file's contents (the unified, `0::`,
   /// hierarchy line) into the version it names, or null if no line is
   /// shaped like a per-version slice at all — a process not started this
-  /// way, not this file's own format changing underfoot.
+  /// way, not this file's own format changing underfoot. The slice is
+  /// `system.slice/system-version_<sha>_<digest>.slice` or
+  /// `intersyntactic.slice/intersyntactic-version_<sha>_<digest>.slice`,
+  /// and the unit directly inside it is a service. The path is relative to
+  /// the reader's cgroup namespace, so a reader must run in the host's root
+  /// cgroup namespace for `/system.slice` to mean the host's own.
   static DriverVersion? parse(String cgroupFileContents) {
     for (final line in cgroupFileContents.split('\n')) {
       final match = _shape.firstMatch(line.trim());
@@ -107,9 +116,9 @@ final class DriverVersion {
         // The outer regex already constrains each group to exactly the
         // shape its own type's parse checks again, so this can't fail.
         return DriverVersion._(
-          CommitSha.parse(match.group(1)!)!,
-          ConfigDigest.parse(match.group(2)!)!,
-          UnitName.parse(match.group(3)!)!,
+          CommitSha.parse(match.group(2)!)!,
+          ConfigDigest.parse(match.group(3)!)!,
+          UnitName.parse(match.group(4)!)!,
         );
       }
     }
@@ -159,6 +168,6 @@ final class DriverVersion {
   @override
   String toString() => switch (unit) {
     null => '$sha-$digest',
-    final unit => '$unit@$sha-$digest',
+    final unit => '$sha-$digest in $unit',
   };
 }

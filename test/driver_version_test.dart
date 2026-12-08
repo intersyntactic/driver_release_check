@@ -49,21 +49,82 @@ void main() {
       expect(version, isNotNull);
       expect(version!.sha, CommitSha.parse('a' * 40));
       expect(version.digest, ConfigDigest.parse('b' * 12));
-      expect(version.unit, UnitName.parse('file-driver'));
+      expect(
+        version.unit,
+        UnitName.parse('intersyntactic-file-driver.service'),
+      );
+    });
+
+    test('reads a template instance under intersyntactic.slice', () {
+      // A running suit unit's own line, with release_ renamed to version_.
+      final version = DriverVersion.parse(
+        '0::/intersyntactic.slice/intersyntactic-version_'
+        'f10244e117b652508637b28b2dd557283e10b00f_d349bdda88bc.slice/'
+        'file-driver@suit-1.service\n',
+      );
+      expect(version, isNotNull);
+      expect(
+        version!.sha,
+        CommitSha.parse('f10244e117b652508637b28b2dd557283e10b00f'),
+      );
+      expect(version.digest, ConfigDigest.parse('d349bdda88bc'));
+      expect(version.unit, UnitName.parse('file-driver@suit-1.service'));
     });
 
     test('null for a cgroup with no per-version slice line', () {
       expect(DriverVersion.parse('0::/user.slice/user-1000.slice\n'), isNull);
     });
 
-    test('null for a system-release_ slice', () {
-      expect(
-        DriverVersion.parse(
-          '0::/system.slice/system-release_'
-          '${'a' * 40}_${'b' * 12}.slice/intersyntactic-file-driver.service\n',
-        ),
-        isNull,
-      );
+    test('null for a slice not directly under system or intersyntactic, '
+        'a stem that is not its parent, or a unit not directly inside', () {
+      final v = 'version_${'a' * 40}_${'b' * 12}.slice';
+      for (final bad in [
+        '0::/system.slice/system-release_${'a' * 40}_${'b' * 12}.slice/'
+            'intersyntactic-file-driver.service',
+        '0::/intersyntactic.slice/intersyntactic-release_'
+            '${'a' * 40}_${'b' * 12}.slice/file-driver@suit-1.service',
+        '0::/system.slice/intersyntactic-$v/file-driver@suit-1.service',
+        '0::/intersyntactic.slice/system-$v/file-driver@suit-1.service',
+        '0::/user.slice/user-$v/x.service',
+        '0::/user.slice/user-1001.slice/user@1001.service/app.slice/'
+            'app-$v/x.service',
+        '0::/user.slice/user-1001.slice/user@1001.service/system.slice/'
+            'system-$v/x.service',
+        '0::/x.slice/system.slice/system-$v/x.service',
+        '0::/system.slice/system-$v/x.service/sub',
+        '0::/system.slice/system-$v/x.scope',
+        '0::/system.slice/system-$v/file-driver@.service',
+        '0::/system.slice/system-$v/a@b@c.service',
+        '0::/system.slice/system-$v/File-Driver.service',
+      ]) {
+        expect(DriverVersion.parse('$bad\n'), isNull, reason: bad);
+      }
+    });
+  });
+
+  group('UnitName.parse', () {
+    test('reads a plain service and a template instance, whole', () {
+      for (final good in [
+        'intersyntactic-web-driver.service',
+        'file-driver@suit-3.service',
+      ]) {
+        expect(UnitName.parse(good)?.value, good);
+      }
+    });
+
+    test('null without .service, with an empty instance, or other chars', () {
+      for (final bad in [
+        'file-driver',
+        'file-driver@suit-3',
+        'file-driver@.service',
+        'file-driver@suit-3.service\n',
+        'File-driver.service',
+        'a_b.service',
+        'x.slice',
+        '',
+      ]) {
+        expect(UnitName.parse(bad), isNull, reason: bad);
+      }
     });
   });
 
@@ -132,7 +193,10 @@ void main() {
         '0::/system.slice/system-version_'
         '${'a' * 40}_${'b' * 12}.slice/intersyntactic-file-driver.service\n',
       )!;
-      expect(version.toString(), 'file-driver@${'a' * 40}-${'b' * 12}');
+      expect(
+        version.toString(),
+        '${'a' * 40}-${'b' * 12} in intersyntactic-file-driver.service',
+      );
     });
 
     test('omits the unit when it has none', () {

@@ -1,3 +1,21 @@
+## 0.5.0
+
+Breaking.
+
+- `DriverVersion.parse` also reads a suit driver: a version slice directly
+  under `intersyntactic.slice`
+  (`intersyntactic.slice/intersyntactic-version_<sha>_<digest>.slice`), as
+  well as under `system.slice`. The slice's stem must name its parent, and
+  both parents are top-level; a version slice anywhere deeper, which a
+  user's own systemd could make, is refused.
+- `UnitName` is the whole service name, template instance included
+  (`file-driver@suit-3.service`, `intersyntactic-web-driver.service`), not
+  the stem after `intersyntactic-`. `UnitName.parse` reads that same
+  string, so a sender table's unit compares to `DriverVersion.unit` with
+  `==`.
+- `DriverVersion.toString` is `<sha>-<digest> in <unit>`, since a unit name
+  can now hold `@`.
+
 ## 0.4.0
 
 - Renamed from `is_driver_release_check`: "release" also meant a pubspec
