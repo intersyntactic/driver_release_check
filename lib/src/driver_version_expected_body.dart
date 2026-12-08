@@ -24,18 +24,12 @@ final class DriverVersionExpectedBody {
 
   /// [body] read back; null unless it is exactly the two lines.
   static DriverVersionExpectedBody? parse(Uint8List body) {
-    final (driverLine, afterDriver) = firstLine(body);
-    final (versionLine, afterVersion) = firstLine(afterDriver);
-    if (driverLine == null ||
-        versionLine == null ||
-        afterVersion.isNotEmpty ||
-        !driverLine.startsWith(_driver) ||
-        !versionLine.startsWith(_version)) {
-      return null;
-    }
+    final lines = twoPrefixedLines(body, _driver, _version);
+    if (lines == null) return null;
+    final (driverText, versionText) = lines;
     return switch ((
-      DriverName.parse(driverLine.substring(_driver.length)),
-      DriverVersion.parseExpected(versionLine.substring(_version.length)),
+      DriverName.parse(driverText),
+      DriverVersion.parseExpected(versionText),
     )) {
       (final driver?, final version?) => DriverVersionExpectedBody(
         driver,

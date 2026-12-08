@@ -65,19 +65,13 @@ final class TakeBody {
 
   /// [body] read back; null unless it is exactly the two lines.
   static TakeBody? parse(Uint8List body) {
-    final (userLine, afterUser) = firstLine(body);
-    final (nonceLine, afterNonce) = firstLine(afterUser);
-    if (userLine == null ||
-        nonceLine == null ||
-        afterNonce.isNotEmpty ||
-        !userLine.startsWith(_user) ||
-        !nonceLine.startsWith(_nonce)) {
-      return null;
-    }
-    final uid = naturalNumber(userLine.substring(_user.length));
+    final lines = twoPrefixedLines(body, _user, _nonce);
+    if (lines == null) return null;
+    final (userText, nonceText) = lines;
+    final uid = naturalNumber(userText);
     return switch ((
       uid == null ? null : UserId.parse(uid),
-      TakeNonce.parse(nonceLine.substring(_nonce.length)),
+      TakeNonce.parse(nonceText),
     )) {
       (final user?, final nonce?) => TakeBody(user, nonce),
       _ => null,
